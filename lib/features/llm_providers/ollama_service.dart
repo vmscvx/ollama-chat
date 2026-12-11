@@ -1,0 +1,197 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../../core/models.dart';
+
+class OllamaException implements Exception {
+  const OllamaException(this.message);
+
+  final String message;
+}
+
+class ChatDelta {
+  const ChatDelta({this.text = '', this.thinking = ''});
+
+  final String text;
+  final String thinking;
+}
+
+class OllamaService {
+  OllamaService(this._http);
+
+  final http.Client _http;
+
+  Future<List<String>> models(Uri base) async {
+    final json = await _jsonRequest('GET', _endpoint(base, 'tags'));
+    final models = json['models'] as List<Object?>;
+    return [for (final model in models) decodeObject(model)['name'] as String]
+      ..sort();
+  }
+
+  Future<bool> hasVision(Uri base, String model) async {
+    final json = await _jsonRequest('POST', _endpoint(base, 'show'), {
+      'model': model,
+    });
+    return (json['capabilities'] as List<Object?>?)?.contains('vision') ??
+        false;
+  }
+
+  Stream<ChatDelta> chat({
+    required Uri base,
+    required String model,
+    required GenerationSettings settings,
+    required List<ChatMessage> messages,
+    required bool includePhotos,
+    required Future<void> abort,
+  }) async* {
+    final uri = _endpoint(base, 'chat');
+    final request = http.AbortableRequest('POST', uri, abortTrigger: abort)
+      ..followRedirects = false
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'model': model,
+        'stream': true,
+        'options': settings.ollamaOptions,
+        'messages': [
+          if (settings.prompt case final prompt? when prompt.trim().isNotEmpty)
+            {'role': 'system', 'content': prompt},
+          for (final message in messages)
+            if (message.role == MessageRole.user || message.text.isNotEmpty)
+              {
+                'role': message.role.name,
+                'content': message.text,
+                if (includePhotos && message.photo != null)
+                  'images': [base64Encode(message.photo!.bytes)],
+              },
+        ],
+      });
+    final response = await _http
+        .send(request)
+        .timeout(const Duration(minutes: 5));
+    if (response.statusCode != 200) {
+      throw OllamaException(await _responseError(response));
+    }
+
+    final parser = ThinkParser();
+    var finished = false;
+    await for (final line
+        in response.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .timeout(const Duration(minutes: 5))) {
+      if (line.trim().isEmpty) continue;
+      final event = decodeObject(jsonDecode(line));
+      if (event['error'] case final String error) throw OllamaException(error);
+      if (event['message'] case final Json message) {
+        if (message['thinking'] case final String thinking
+            when thinking.isNotEmpty) {
+          yield ChatDelta(thinking: thinking);
+        }
+        if (message['content'] case final String content
+            when content.isNotEmpty) {
+          yield parser.add(content);
+        }
+      }
+      if (event['done'] == true) {
+        finished = true;
+        break;
+      }
+    }
+    yield parser.finish();
+    if (!finished) {
+      throw const OllamaException(
+        'Поток ответа прервался. Полученный текст сохранён.',
+      );
+    }
+  }
+
+  Future<Json> _jsonRequest(String method, Uri uri, [Json? json]) async {
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      method,
+      uri,
+      abortTrigger: abort.future,
+    )..followRedirects = false;
+    if (json != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(json);
+    }
+    try {
+      return await (() async {
+        final response = await _http.send(request);
+        if (response.statusCode != 200) {
+          throw OllamaException(await _responseError(response));
+        }
+        return decodeObject(jsonDecode(await response.stream.bytesToString()));
+      })().timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      abort.complete();
+      rethrow;
+    }
+  }
+
+  Future<String> _responseError(http.StreamedResponse response) async {
+    final body = await response.stream.bytesToString().timeout(
+      const Duration(seconds: 15),
+    );
+    try {
+      final json = decodeObject(jsonDecode(body));
+      if (json['error'] case final String message) return message;
+    } on FormatException {
+      // Reverse proxies may return HTML rather than an Ollama error object.
+    }
+    return 'Ollama вернул HTTP ${response.statusCode}.';
+  }
+
+  Uri _endpoint(Uri base, String method) {
+    final prefix = base.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (prefix.isNotEmpty && prefix.last == 'v1') prefix.removeLast();
+    return base.replace(pathSegments: [...prefix, 'api', method]);
+  }
+}
+
+class ThinkParser {
+  static const _start = '<think>';
+  static const _end = '</think>';
+
+  String _pending = '';
+  bool _thinking = false;
+
+  ChatDelta add(String chunk) {
+    final answer = StringBuffer();
+    final thinking = StringBuffer();
+    var input = _pending + chunk;
+    _pending = '';
+    while (input.isNotEmpty) {
+      final tag = _thinking ? _end : _start;
+      final buffer = _thinking ? thinking : answer;
+      final index = input.indexOf(tag);
+      if (index >= 0) {
+        buffer.write(input.substring(0, index));
+        _thinking = !_thinking;
+        input = input.substring(index + tag.length);
+        continue;
+      }
+      for (var length = tag.length - 1; length > 0; length--) {
+        if (input.endsWith(tag.substring(0, length))) {
+          _pending = input.substring(input.length - length);
+          input = input.substring(0, input.length - length);
+          break;
+        }
+      }
+      buffer.write(input);
+      break;
+    }
+    return ChatDelta(text: answer.toString(), thinking: thinking.toString());
+  }
+
+  ChatDelta finish() {
+    final rest = _pending;
+    _pending = '';
+    return _thinking ? ChatDelta(thinking: rest) : ChatDelta(text: rest);
+  }
+}

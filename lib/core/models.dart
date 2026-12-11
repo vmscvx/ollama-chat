@@ -1,0 +1,217 @@
+import 'dart:typed_data';
+
+typedef Json = Map<String, Object?>;
+
+const maximumPhotoBytes = 1024 * 1024;
+
+enum ConnectionMode { direct, ssh }
+
+enum SshAuth { key, password }
+
+enum MessageRole { user, assistant }
+
+class OllamaProfile {
+  const OllamaProfile({
+    required this.id,
+    required this.name,
+    this.mode = ConnectionMode.direct,
+    this.url = 'http://127.0.0.1:11434',
+    this.host = '',
+    this.port = 22,
+    this.username = '',
+    this.auth = SshAuth.key,
+    this.localPort = 11434,
+    this.remotePort = 11434,
+  });
+
+  factory OllamaProfile.fromJson(Json json) => OllamaProfile(
+    id: json['id'] as String,
+    name: json['name'] as String,
+    mode: ConnectionMode.values.byName(json['mode'] as String),
+    url: json['url'] as String,
+    host: json['host'] as String,
+    port: json['port'] as int,
+    username: json['username'] as String,
+    auth: SshAuth.values.byName(json['auth'] as String),
+    localPort: json['localPort'] as int,
+    remotePort: json['remotePort'] as int,
+  );
+
+  final String id;
+  final String name;
+  final ConnectionMode mode;
+  final String url;
+  final String host;
+  final int port;
+  final String username;
+  final SshAuth auth;
+  final int localPort;
+  final int remotePort;
+
+  Uri get endpoint => mode == ConnectionMode.ssh
+      ? Uri(scheme: 'http', host: '127.0.0.1', port: localPort)
+      : Uri.parse(url);
+
+  Json toJson() => {
+    'id': id,
+    'name': name,
+    'mode': mode.name,
+    'url': url,
+    'host': host,
+    'port': port,
+    'username': username,
+    'auth': auth.name,
+    'localPort': localPort,
+    'remotePort': remotePort,
+  };
+}
+
+class GenerationSettings {
+  const GenerationSettings({
+    this.prompt,
+    this.temperature,
+    this.topP,
+    this.repeatPenalty,
+    this.context,
+    this.maxOutput,
+  });
+
+  factory GenerationSettings.fromJson(Json json) {
+    final settings = GenerationSettings(
+      prompt: json['prompt'] as String?,
+      temperature: (json['temperature'] as num?)?.toDouble(),
+      topP: (json['topP'] as num?)?.toDouble(),
+      repeatPenalty: (json['repeatPenalty'] as num?)?.toDouble(),
+      context: json['context'] as int?,
+      maxOutput: json['maxOutput'] as int?,
+    );
+    settings.validate();
+    return settings;
+  }
+
+  final String? prompt;
+  final double? temperature;
+  final double? topP;
+  final double? repeatPenalty;
+  final int? context;
+  final int? maxOutput;
+
+  GenerationSettings withDefaults(GenerationSettings defaults) =>
+      GenerationSettings(
+        prompt: prompt ?? defaults.prompt,
+        temperature: temperature ?? defaults.temperature,
+        topP: topP ?? defaults.topP,
+        repeatPenalty: repeatPenalty ?? defaults.repeatPenalty,
+        context: context ?? defaults.context,
+        maxOutput: maxOutput ?? defaults.maxOutput,
+      );
+
+  void validate() {
+    void range(num? value, num min, num max, String field) {
+      if (value != null && (!value.isFinite || value < min || value > max)) {
+        throw FormatException('$field: от $min до $max.');
+      }
+    }
+
+    range(temperature, 0, 2, 'Temperature');
+    range(topP, 0, 1, 'Top P');
+    range(repeatPenalty, 0, 10, 'Штраф за повторы');
+    range(context, 128, 1048576, 'Размер контекста');
+    range(maxOutput, 1, 1048576, 'Длина ответа');
+  }
+
+  Json toJson() => {
+    'prompt': ?prompt,
+    'temperature': ?temperature,
+    'topP': ?topP,
+    'repeatPenalty': ?repeatPenalty,
+    'context': ?context,
+    'maxOutput': ?maxOutput,
+  };
+
+  Json get ollamaOptions => {
+    'temperature': ?temperature,
+    'top_p': ?topP,
+    'repeat_penalty': ?repeatPenalty,
+    'num_ctx': ?context,
+    'num_predict': ?maxOutput,
+  };
+}
+
+class ChatSummary {
+  const ChatSummary({
+    required this.id,
+    required this.title,
+    required this.updatedAt,
+    this.model = '',
+    this.settings = const GenerationSettings(),
+  });
+
+  final String id;
+  final String title;
+  final DateTime updatedAt;
+  final String model;
+  final GenerationSettings settings;
+
+  ChatSummary copyWith({
+    String? title,
+    DateTime? updatedAt,
+    String? model,
+    GenerationSettings? settings,
+  }) => ChatSummary(
+    id: id,
+    title: title ?? this.title,
+    updatedAt: updatedAt ?? this.updatedAt,
+    model: model ?? this.model,
+    settings: settings ?? this.settings,
+  );
+}
+
+sealed class Attachment {
+  const Attachment();
+}
+
+class PhotoAttachment extends Attachment {
+  PhotoAttachment(this.bytes) {
+    if (bytes.isEmpty || bytes.length > maximumPhotoBytes) {
+      throw const FormatException('Фото должно занимать до 1 МБ.');
+    }
+  }
+
+  final Uint8List bytes;
+}
+
+class ChatMessage {
+  const ChatMessage({
+    required this.id,
+    required this.role,
+    required this.text,
+    this.thinking = '',
+    this.model = '',
+    this.photo,
+    this.interrupted = false,
+  });
+
+  final String id;
+  final MessageRole role;
+  final String text;
+  final String thinking;
+  final String model;
+  final PhotoAttachment? photo;
+  final bool interrupted;
+}
+
+class PromptPreset {
+  const PromptPreset(this.id, this.name, this.prompt);
+
+  final String id;
+  final String name;
+  final String prompt;
+}
+
+Json decodeObject(Object? value) {
+  if (value is! Map<String, Object?>) {
+    throw const FormatException('Ожидался объект JSON.');
+  }
+  return value;
+}
