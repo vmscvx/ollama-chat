@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -6,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/models.dart';
+import '../../core/theme/platform_button.dart';
 import '../settings/generation_page.dart';
 import '../settings/settings_page.dart';
 import '../ssh_tunnel/ssh_tunnel.dart';
@@ -172,6 +174,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   Future<void> _recoverPhoto(ChatController state) async {
+    if (!Platform.isAndroid) return;
     try {
       final lost = await _imagePicker.retrieveLostData();
       if (!mounted || lost.isEmpty) return;
@@ -250,6 +253,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         state.models.contains(state.model) &&
         state.profile != null;
     final tunnel = state.profile?.mode == ConnectionMode.ssh;
+    final modelTitle = state.model.isEmpty ? 'Ollama Chat' : state.model;
+    final VoidCallback? chooseModel = !state.busy && state.models.isNotEmpty
+        ? () => _chooseModel(state)
+        : null;
     return Scaffold(
       drawer: ChatDrawer(
         onNew: _newChat,
@@ -257,35 +264,53 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         onSettings: () => unawaited(_settings()),
       ),
       appBar: AppBar(
-        title: TextButton(
-          onPressed: !state.busy && state.models.isNotEmpty
-              ? () => _chooseModel(state)
-              : null,
-          style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  state.model.isEmpty ? 'Ollama Chat' : state.model,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
+        automaticallyImplyLeading: !Platform.isIOS,
+        leading: Platform.isIOS
+            ? Builder(
+                builder: (context) => Center(
+                  child: IosControl(
+                    symbol: 'sidebar.left',
+                    label: 'История чатов',
+                    onPressed: () => Scaffold.of(context).openDrawer(),
                   ),
                 ),
+              )
+            : null,
+        title: Platform.isIOS && state.models.isNotEmpty
+            ? IosControl(
+                symbol: 'chevron.down',
+                label: 'Модель: $modelTitle',
+                title: modelTitle,
+                onPressed: chooseModel,
+              )
+            : TextButton(
+                onPressed: chooseModel,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        modelTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (state.models.isNotEmpty)
+                      const Icon(Icons.expand_more, size: 19),
+                  ],
+                ),
               ),
-              if (state.models.isNotEmpty)
-                const Icon(Icons.expand_more, size: 19),
-            ],
-          ),
-        ),
         actions: [
           if (tunnel) _TunnelButton(state: state),
-          IconButton(
+          PlatformIconButton(
+            symbol: 'slider.horizontal.3',
             tooltip: 'Настройки чата',
             onPressed: state.loading || state.busy || state.startupError != null
                 ? null
@@ -296,7 +321,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   ),
             icon: const Icon(Icons.tune),
           ),
-          IconButton(
+          PlatformIconButton(
+            symbol: 'square.and.pencil',
             tooltip: 'Новый чат',
             onPressed: state.loading || state.busy ? null : _newChat,
             icon: const Icon(Icons.edit_square),
@@ -475,7 +501,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                             fit: BoxFit.cover,
                           ),
                         ),
-                        IconButton(
+                        PlatformIconButton(
+                          symbol: 'xmark',
                           tooltip: 'Убрать фото',
                           icon: const Icon(Icons.close),
                           onPressed: () => setState(() => _photo = null),
@@ -489,7 +516,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     if (state.supportsPhotos)
                       Padding(
                         padding: const EdgeInsets.only(left: 4, bottom: 2),
-                        child: IconButton(
+                        child: PlatformIconButton(
+                          symbol: 'photo.badge.plus',
                           tooltip: photo != null
                               ? 'Заменить фото'
                               : 'Прикрепить фото',
@@ -522,7 +550,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       padding: const EdgeInsets.only(right: 6, bottom: 4),
                       child: ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _composer,
-                        builder: (context, input, _) => IconButton.filled(
+                        builder: (context, input, _) => PlatformIconButton(
+                          symbol: state.generating ? 'stop.fill' : 'arrow.up',
+                          prominent: true,
                           tooltip: state.generating
                               ? 'Остановить генерацию'
                               : 'Отправить',
@@ -567,7 +597,12 @@ class _TunnelButton extends StatelessWidget {
       TunnelStatus.error => state.tunnelError ?? 'Ошибка SSH',
     };
     final colors = Theme.of(context).colorScheme;
-    return IconButton(
+    return PlatformIconButton(
+      symbol: switch (state.tunnelStatus) {
+        TunnelStatus.connected => 'key.fill',
+        TunnelStatus.error => 'exclamationmark.triangle',
+        _ => 'key',
+      },
       tooltip: label,
       onPressed: state.loadingModels || state.busy ? null : state.refreshModels,
       icon: Badge(

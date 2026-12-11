@@ -23,3 +23,7 @@ flutter build apk --release
 ```
 
 GitHub Actions публикует `app-release.apk` как артефакт сборки при пуше в `main` и по ручному запуску. APK для разработки подписывается отладочным ключом Android.
+
+## Тестовая установка на iPhone
+
+Workflow **iOS** собирает приложение на macOS и публикует `app-unsigned.ipa` в артефактах GitHub Actions. Распакуйте скачанный ZIP и откройте IPA в SideStore или AltStore для подписи и установки своей учётной записью Apple. На iOS 26 и новее кнопки чата используют нативный Liquid Glass.

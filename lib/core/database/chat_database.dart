@@ -1,6 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
@@ -9,8 +10,18 @@ import '../models.dart';
 class ChatDatabase {
   late final Future<Database> _database = _open();
 
+  Future<String> _databaseDirectory() async {
+    if (!Platform.isIOS) return getDatabasesPath();
+    const channel = MethodChannel('ollama_chat/storage');
+    final directory = await channel.invokeMethod<String>('databaseDirectory');
+    if (directory == null || directory.isEmpty) {
+      throw StateError('The local iOS database directory is unavailable.');
+    }
+    return directory;
+  }
+
   Future<Database> _open() async => openDatabase(
-    path.join(await getDatabasesPath(), 'ollama_chat.db'),
+    path.join(await _databaseDirectory(), 'ollama_chat.db'),
     version: 1,
     onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
     onCreate: (db, version) async {

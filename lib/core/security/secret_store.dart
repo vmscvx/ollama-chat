@@ -17,7 +17,13 @@ class SshCredentials {
 }
 
 class SecretStore {
-  const SecretStore([this._storage = const FlutterSecureStorage()]);
+  const SecretStore([
+    this._storage = const FlutterSecureStorage(
+      iOptions: IOSOptions(
+        accessibility: KeychainAccessibility.unlocked_this_device,
+      ),
+    ),
+  ]);
 
   final FlutterSecureStorage _storage;
 
