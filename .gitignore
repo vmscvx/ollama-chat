@@ -8,5 +8,6 @@ coverage/
 *.iml
 *.jks
 *.keystore
+*.p12
 android/key.properties
 android/local.properties

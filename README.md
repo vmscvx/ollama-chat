@@ -19,10 +19,14 @@
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release
+flutter build apk --debug
 ```
 
-GitHub Actions публикует `app-release.apk` как артефакт сборки при пуше в `main` и по ручному запуску. APK для разработки подписывается отладочным ключом Android.
+GitHub Actions публикует `app-release.apk` при пуше в `main` или по ручному запуску. CI подписывает сборки постоянным ключом Ollama Chat, проверяет SHA-256 отпечаток сертификата и использует номер запуска workflow для `versionCode`. Это позволяет устанавливать следующие сборки поверх предыдущих сборок с постоянной подписью.
+
+Для локальной release-сборки задайте `OLLAMA_ANDROID_RELEASE_KEYSTORE` с путём к PKCS#12 и `OLLAMA_ANDROID_RELEASE_PASSWORD` с паролем этого хранилища. Ключ в хранилище называется `ollama-chat`. В GitHub Actions хранилище и пароль берутся из секретов `ANDROID_RELEASE_KEYSTORE_BASE64` и `ANDROID_RELEASE_KEYSTORE_PASSWORD`.
+
+При переходе с `v0.1.0-alpha.1` или раннего APK с отладочной подписью потребуется однократная переустановка. Перед ней экспортируйте историю и пресеты в JSON, затем импортируйте их в сборку с постоянной подписью. Данные SSH-подключений вводятся заново.
 
 ## Тестовая установка на iPhone
 
