@@ -43,13 +43,16 @@ jobs:
       - name: Verify APK signing certificate
         shell: bash
         run: |
-          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           expected="$(cat android/release-signing-certificate.sha256)"
-          actual="$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }')"
+          certificates="$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk)"
+          actual="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }' <<< "$certificates")"
           if [[ "$actual" != "$expected" ]]; then
             echo 'The APK certificate does not match the Ollama Chat release certificate.' >&2
+            printf '%s\n' "$certificates" >&2
             exit 1
           fi
+          printf 'APK signing certificate SHA-256: %s\n' "$actual"
       - uses: actions/upload-artifact@v4
         with:
           name: app-release.apk
