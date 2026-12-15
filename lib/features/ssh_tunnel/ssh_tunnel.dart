@@ -30,13 +30,36 @@ class SshTunnel {
   Future<void>? _opening;
   int _epoch = 0;
 
-  Future<void> open(OllamaProfile profile, HostTrustPrompt confirmHost) {
-    if (_server != null && _client?.isClosed == false) return Future.value();
-    return _opening ??= _connect(profile, confirmHost, ++_epoch).whenComplete(
+  Future<void> open(
+    OllamaProfile profile,
+    HostTrustPrompt confirmHost, {
+    bool verifyAlive = false,
+  }) {
+    if (_opening case final pending?) return pending;
+    final client = _server == null ? null : _client;
+    if (!verifyAlive && client?.isClosed == false) return Future.value();
+    return _opening = _openOrVerify(profile, confirmHost, client).whenComplete(
       () {
         _opening = null;
       },
     );
+  }
+
+  Future<void> _openOrVerify(
+    OllamaProfile profile,
+    HostTrustPrompt confirmHost,
+    SSHClient? existing,
+  ) async {
+    final epoch = _epoch;
+    if (existing != null && !existing.isClosed) {
+      try {
+        await existing.ping().timeout(const Duration(seconds: 4));
+        if (identical(_client, existing) && !existing.isClosed) return;
+      } on Object {
+        // A sleeping network can leave an apparently open but unusable socket.
+      }
+    }
+    if (epoch == _epoch) await _connect(profile, confirmHost, ++_epoch);
   }
 
   static List<SSHKeyPair> parseIdentities(SshCredentials credentials) {

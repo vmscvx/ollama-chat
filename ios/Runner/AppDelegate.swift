@@ -3,10 +3,13 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let generationBackground = GenerationBackground()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    generationBackground.registerContinuations()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -19,6 +22,7 @@ import UIKit
       IosChatNavigationBarFactory(messenger: registrar.messenger()),
       withId: "ollama_chat/ios_chat_navigation"
     )
+    generationBackground.connect(to: registrar.messenger())
 
     let storageChannel = FlutterMethodChannel(name: "ollama_chat/storage", binaryMessenger: registrar.messenger())
     storageChannel.setMethodCallHandler { call, result in

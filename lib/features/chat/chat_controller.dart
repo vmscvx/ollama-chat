@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/database/chat_database.dart';
 import '../../core/agent_models.dart';
+import '../../core/generation_background.dart';
 import '../../core/models.dart';
 import '../../core/security/secret_store.dart';
 import '../agent/agent_service.dart';
@@ -34,6 +35,7 @@ class ChatController extends ChangeNotifier {
   final database = ChatDatabase();
   final secrets = const SecretStore();
   final _uuid = const Uuid();
+  final _background = GenerationBackground();
   late final http.Client _http;
   late final OllamaService _ollama;
   late final AgentService _agent;
@@ -45,6 +47,7 @@ class ChatController extends ChangeNotifier {
   Timer? _reconnect;
   bool _disposed = false;
   bool _foreground = true;
+  bool _verifyAfterReply = false;
   int _catalogRevision = 0;
   int _reconnectAttempts = 0;
 
@@ -112,6 +115,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void setForeground(bool foreground) {
+    if (_foreground == foreground) return;
     _foreground = foreground;
     if (!foreground) {
       _reconnect?.cancel();
@@ -119,26 +123,37 @@ class ChatController extends ChangeNotifier {
     }
     if (!loading && startupError == null && !switching) {
       _reconnectAttempts = 0;
-      unawaited(refreshModels());
+      if (generating) {
+        _verifyAfterReply = true;
+      } else {
+        unawaited(refreshModels(verifyTunnel: true));
+      }
     }
   }
 
-  Future<void> refreshModels() {
+  Future<void> refreshModels({bool verifyTunnel = false}) {
     final selected = profile;
     if (selected == null || _disposed) return Future.value();
-    return _refresh ??= _fetchModels(selected, _catalogRevision).whenComplete(
-      () {
-        _refresh = null;
-      },
-    );
+    return _refresh ??=
+        _fetchModels(
+          selected,
+          _catalogRevision,
+          verifyTunnel: verifyTunnel,
+        ).whenComplete(() {
+          _refresh = null;
+        });
   }
 
-  Future<void> _fetchModels(OllamaProfile selected, int revision) async {
+  Future<void> _fetchModels(
+    OllamaProfile selected,
+    int revision, {
+    required bool verifyTunnel,
+  }) async {
     loadingModels = true;
     connectionError = null;
     _notify();
     try {
-      await _ensureConnection(selected);
+      await _ensureConnection(selected, verifyTunnel: verifyTunnel);
       final fetched = await _ollama.models(selected.endpoint);
       if (revision != _catalogRevision || _disposed) return;
       models = fetched;
@@ -159,9 +174,12 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> _ensureConnection(OllamaProfile selected) async {
+  Future<void> _ensureConnection(
+    OllamaProfile selected, {
+    bool verifyTunnel = false,
+  }) async {
     if (selected.mode == ConnectionMode.ssh) {
-      await _tunnel.open(selected, _confirmHost);
+      await _tunnel.open(selected, _confirmHost, verifyAlive: verifyTunnel);
     }
   }
 
@@ -196,9 +214,13 @@ class ChatController extends ChangeNotifier {
 
   void _scheduleReconnect() {
     if (!_foreground || _disposed || _reconnectAttempts >= 3) return;
+    if (generating) {
+      _verifyAfterReply = true;
+      return;
+    }
     _reconnect?.cancel();
     _reconnect = Timer(Duration(seconds: 2 << _reconnectAttempts++), () async {
-      await refreshModels();
+      await refreshModels(verifyTunnel: true);
       if (tunnelStatus == TunnelStatus.error) _scheduleReconnect();
     });
   }
@@ -432,6 +454,7 @@ class ChatController extends ChangeNotifier {
     );
     final history = [...messages.take(prefixLength), user];
     final responseId = newId();
+    final settings = updated.settings.withDefaults(defaults);
     final answer = StringBuffer();
     final thinking = StringBuffer();
     final steps = <AgentStep>[];
@@ -449,6 +472,15 @@ class ChatController extends ChangeNotifier {
     var complete = false;
     _notify();
     try {
+      await _background.start(
+        responseId,
+        onInterrupted: (reason) {
+          if (abort.isCompleted) return;
+          if (reason != null) replyError = reason;
+          abort.complete();
+          _notify();
+        },
+      );
       await database.replaceMessages(updated, prefixLength, [
         user,
         response(interrupted: true),
@@ -467,10 +499,10 @@ class ChatController extends ChangeNotifier {
       );
       if (abort.isCompleted) return;
       final includePhotos = capabilities.contains('vision');
-      final settings = updated.settings.withDefaults(defaults);
       final clock = Stopwatch()..start();
       var paintedAt = 0;
       var savedAt = 0;
+      var receivedCharacters = 0;
       final stream = useAgent
           ? _agent.respond(
               base: selected.endpoint,
@@ -508,6 +540,7 @@ class ChatController extends ChangeNotifier {
         if (delta.resetText) answer.clear();
         answer.write(delta.text);
         thinking.write(delta.thinking);
+        receivedCharacters += delta.text.length + delta.thinking.length;
         final now = clock.elapsedMilliseconds;
         if (delta.resetText || now - paintedAt >= 33) {
           paintedAt = now;
@@ -516,6 +549,7 @@ class ChatController extends ChangeNotifier {
         }
         if (now - savedAt >= 1000) {
           savedAt = now;
+          unawaited(_background.report(responseId, receivedCharacters));
           await database.updateResponse(
             updated.id,
             history.length,
@@ -543,9 +577,16 @@ class ChatController extends ChangeNotifier {
         }
       }
       if (!abort.isCompleted) abort.complete();
+      await _background.finish(responseId, success: complete);
       _abort = null;
       agentProgress = null;
       _notify();
+      if (_verifyAfterReply) {
+        _verifyAfterReply = false;
+        if (_foreground && !_disposed) {
+          unawaited(refreshModels(verifyTunnel: true));
+        }
+      }
     }
   }
 
