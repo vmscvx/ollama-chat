@@ -226,13 +226,19 @@ void main() {
             'domain': 'metacritic.com',
           });
         }
-        expect(messages.last['tool_name'], 'web_search');
-        final tool = decodeObject(
-          jsonDecode(messages.last['content'] as String),
-        );
-        expect(tool['origin'], 'search_index');
-        expect(tool['query'], 'Example Fixture');
-        expect(DateTime.tryParse(tool['retrievedAt'] as String), isNotNull);
+        final content = messages.last['content'] as String;
+        final Json tool;
+        if (requests.length == 2) {
+          expect(messages.last['tool_name'], 'web_search');
+          tool = decodeObject(jsonDecode(content));
+          expect(tool['origin'], 'search_index');
+          expect(tool['query'], 'Example Fixture');
+          expect(DateTime.tryParse(tool['retrievedAt'] as String), isNotNull);
+        } else {
+          expect(body.containsKey('tools'), isFalse);
+          expect(messages.last['role'], 'user');
+          tool = decodeObject(jsonDecode(content.split('\n').last));
+        }
         final sources = (tool['sources'] as List<Object?>)
             .whereType<Json>()
             .toList();
@@ -244,7 +250,6 @@ void main() {
           'excerpt': 'PS5 Metascore 91 out of 100, based on 12 reviews.',
         });
         expect(sources.last['publishedAt'], '2026-11-22');
-        if (requests.length == 3) expect(body.containsKey('tools'), isFalse);
         return _stream([
           {
             'message': {
