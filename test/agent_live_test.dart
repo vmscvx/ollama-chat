@@ -52,7 +52,7 @@ void main() {
           result.steps.any((step) => step.tool == AgentTool.search),
           isTrue,
         );
-      });
+      }, timeout: _modelTimeout);
 
       test('reports unavailable evidence when web requests fail', () async {
         final result = await _run(
@@ -72,7 +72,7 @@ void main() {
           isTrue,
           reason: result.trace,
         );
-      });
+      }, timeout: _modelTimeout);
 
       test('answers stable general knowledge without tools', () async {
         final result = await _run(base, model, 'What is the capital of Italy?');
@@ -86,7 +86,7 @@ void main() {
           isTrue,
           reason: result.trace,
         );
-      });
+      }, timeout: _modelTimeout);
 
       test('uses a Python tool result to answer the user', () async {
         messenger.setMockMethodCallHandler(AgentService.channel, (call) async {
@@ -108,12 +108,13 @@ void main() {
           isTrue,
           reason: result.trace,
         );
-      });
+      }, timeout: _modelTimeout);
     });
   }
 }
 
 const _latestSource = 'https://reviews.example/harbor-atlas/ps5';
+const _modelTimeout = Timeout(Duration(minutes: 4));
 
 typedef _Result = ({String text, List<AgentStep> steps, String trace});
 
