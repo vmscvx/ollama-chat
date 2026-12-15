@@ -283,12 +283,16 @@ class _ChatPageState extends ConsumerState<ChatPage>
         state.profile != null;
     final tunnel = state.profile?.mode == ConnectionMode.ssh;
     final modelTitle = state.model.isEmpty ? 'Ollama Chat' : state.model;
-    final lastMessage = state.messages.lastOrNull;
-    final contextUsage = lastMessage?.model == state.model
-        ? lastMessage?.contextUsage
-        : null;
+    final contextUsage = state.messages.reversed
+        .where((message) => message.model == state.model)
+        .map((message) => message.contextUsage)
+        .nonNulls
+        .firstOrNull;
     final configuredWindow =
         state.chat?.settings.context ?? state.defaults.context;
+    final contextRing = state.model.isEmpty
+        ? null
+        : _ContextRing(usage: contextUsage, configuredWindow: configuredWindow);
     final VoidCallback? chooseModel = !state.busy && state.models.isNotEmpty
         ? () => _chooseModel(state)
         : null;
@@ -402,18 +406,10 @@ class _ChatPageState extends ConsumerState<ChatPage>
               !state.loading &&
               state.startupError == null)
             _AgentControls(state: state),
-          if (!state.loading &&
-              state.startupError == null &&
-              state.model.isNotEmpty &&
-              (contextUsage != null || configuredWindow != null))
-            _ContextCounter(
-              usage: contextUsage,
-              configuredWindow: configuredWindow,
-            ),
           if (!state.loading && state.startupError == null)
             usesCupertino
-                ? _buildIosComposer(state, ready)
-                : _buildComposer(state, ready),
+                ? _buildIosComposer(state, ready, contextRing)
+                : _buildComposer(state, ready, contextRing),
         ],
       ),
     );
@@ -540,7 +536,11 @@ class _ChatPageState extends ConsumerState<ChatPage>
     );
   }
 
-  Widget _buildIosComposer(ChatController state, bool ready) {
+  Widget _buildIosComposer(
+    ChatController state,
+    bool ready,
+    Widget? contextRing,
+  ) {
     final photo = _photo;
     final color = ios.CupertinoColors.secondarySystemBackground.resolveFrom(
       context,
@@ -621,6 +621,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
                               maxLines: 4,
                             ),
                           ),
+                          ?contextRing,
                           ValueListenableBuilder<TextEditingValue>(
                             valueListenable: _composer,
                             builder: (_, input, _) {
@@ -689,7 +690,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
     );
   }
 
-  Widget _buildComposer(ChatController state, bool ready) {
+  Widget _buildComposer(ChatController state, bool ready, Widget? contextRing) {
     final theme = Theme.of(context);
     final photo = _photo;
     return Center(
@@ -768,6 +769,11 @@ class _ChatPageState extends ConsumerState<ChatPage>
                         ),
                       ),
                     ),
+                    if (contextRing != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: contextRing,
+                      ),
                     Padding(
                       padding: const EdgeInsets.only(right: 6, bottom: 4),
                       child: ValueListenableBuilder<TextEditingValue>(
@@ -807,44 +813,78 @@ class _ChatPageState extends ConsumerState<ChatPage>
   }
 }
 
-class _ContextCounter extends StatelessWidget {
-  const _ContextCounter({required this.usage, required this.configuredWindow});
+class _ContextRing extends StatelessWidget {
+  const _ContextRing({required this.usage, required this.configuredWindow});
 
   final ContextUsage? usage;
   final int? configuredWindow;
 
   @override
   Widget build(BuildContext context) {
-    final previous = usage;
-    final window = previous == null ? configuredWindow : previous.window;
-    final label =
-        'Контекст ${_tokens(previous?.totalTokens)} / ${_tokens(window)}';
-    final detail = [
-      if (previous != null)
-        'Пик за ответ. Вход: ${_tokens(previous.promptTokens)}. Выход: ${_tokens(previous.outputTokens)}.',
-      if (window == null)
-        'Размер окна неизвестен.'
-      else if (previous?.windowReported == true)
-        'Размер окна по данным Ollama.'
-      else
-        'Размер окна из настроек.',
-    ].join(' ');
-    final theme = Theme.of(context);
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 800),
-        child: Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 3),
-            child: Tooltip(
-              message: detail,
-              child: Text(
-                label,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+    final last = usage;
+    final window = last == null ? configuredWindow : last.window;
+    final used = last?.totalTokens;
+    final fraction = window != null && window > 0 && used != null
+        ? (used / window).clamp(0.0, 1.0)
+        : 0.0;
+    final colors = Theme.of(context).colorScheme;
+    final accent = usesCupertino
+        ? ios.CupertinoTheme.of(context).primaryColor
+        : colors.primary;
+    final track = usesCupertino
+        ? ios.CupertinoColors.systemFill.resolveFrom(context)
+        : colors.onSurfaceVariant.withValues(alpha: .28);
+    return PlatformIconButton(
+      tooltip: 'Контекст',
+      onPressed: () async {
+        await showPlatformDialog<void>(
+          context: context,
+          builder: (context) => PlatformDialog(
+            title: const Text('Контекст'),
+            content: Text(
+              [
+                if (last != null) ...[
+                  '${_tokens(last.totalTokens)} / ${_tokens(window)} токенов',
+                  'Вход: ${_tokens(last.promptTokens)} · Выход: ${_tokens(last.outputTokens)}',
+                  'Пик за ответ',
+                ] else if (window != null)
+                  'Окно: ${_tokens(window)} токенов'
+                else
+                  'Данные появятся после ответа Ollama.',
+                if (window == null && last != null)
+                  'Размер окна неизвестен'
+                else if (window != null && last?.windowReported != true)
+                  'Размер окна из настроек',
+              ].join('\n'),
+              textAlign: TextAlign.center,
+            ),
+            actions: [
+              PlatformDialogAction(
+                onPressed: () => Navigator.pop(context),
+                primary: true,
+                child: const Text('Готово'),
               ),
+            ],
+          ),
+        );
+      },
+      icon: ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: 19,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: fraction),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            builder: (context, amount, _) => CircularProgressIndicator(
+              value: amount,
+              color: accent,
+              backgroundColor: track,
+              strokeWidth: 2,
+              strokeAlign: 0,
+              strokeCap: StrokeCap.round,
+              trackGap: 0,
             ),
           ),
         ),

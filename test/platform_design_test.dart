@@ -122,8 +122,10 @@ void main() {
     expect(tester.takeException(), isNull);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
   testWidgets(
-    'чат показывает токены и окно последнего ответа',
+    'кольцо контекста показывает долю окна и раскрывает токены по нажатию',
     (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 568));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       const usage = ContextUsage(
         promptTokens: 7000,
         outputTokens: 420,
@@ -151,7 +153,30 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Контекст 7\u202f420 / 32\u202f768'), findsOneWidget);
+
+      final button = _button('Контекст');
+      final ring = find.descendant(
+        of: button,
+        matching: find.byType(CircularProgressIndicator),
+      );
+      expect(button.hitTestable(), findsOneWidget);
+      expect(tester.getSize(button).width, greaterThanOrEqualTo(44));
+      expect(
+        tester.widget<CircularProgressIndicator>(ring).value,
+        closeTo(7420 / 32768, .001),
+      );
+      const tokens = '7\u202f420 / 32\u202f768 токенов';
+      expect(find.textContaining(tokens), findsNothing);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(tokens), findsOneWidget);
+      expect(
+        find.textContaining('Вход: 7\u202f000 · Выход: 420'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Готово'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(tokens), findsNothing);
       expect(tester.takeException(), isNull);
     },
     variant: const TargetPlatformVariant({
