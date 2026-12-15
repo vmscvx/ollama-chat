@@ -12,10 +12,19 @@ class OllamaException implements Exception {
 }
 
 class ChatDelta {
-  const ChatDelta({this.text = '', this.thinking = ''});
+  const ChatDelta({
+    this.text = '',
+    this.thinking = '',
+    this.toolCalls = const [],
+    this.wireContent = '',
+    this.resetText = false,
+  });
 
   final String text;
   final String thinking;
+  final List<Json> toolCalls;
+  final String wireContent;
+  final bool resetText;
 }
 
 class OllamaService {
@@ -30,13 +39,17 @@ class OllamaService {
       ..sort();
   }
 
-  Future<bool> hasVision(Uri base, String model) async {
+  Future<Set<String>> capabilities(Uri base, String model) async {
     final json = await _jsonRequest('POST', _endpoint(base, 'show'), {
       'model': model,
     });
-    return (json['capabilities'] as List<Object?>?)?.contains('vision') ??
-        false;
+    return (json['capabilities'] as List<Object?>? ?? const [])
+        .whereType<String>()
+        .toSet();
   }
+
+  Future<bool> hasVision(Uri base, String model) async =>
+      (await capabilities(base, model)).contains('vision');
 
   Stream<ChatDelta> chat({
     required Uri base,
@@ -45,6 +58,9 @@ class OllamaService {
     required List<ChatMessage> messages,
     required bool includePhotos,
     required Future<void> abort,
+    List<Json> tools = const [],
+    List<Json> continuation = const [],
+    String? toolInstructions,
   }) async* {
     final uri = _endpoint(base, 'chat');
     final request = http.AbortableRequest('POST', uri, abortTrigger: abort)
@@ -54,8 +70,18 @@ class OllamaService {
         'model': model,
         'stream': true,
         'options': settings.ollamaOptions,
+        if (tools.isNotEmpty) 'tools': tools,
         'messages': [
-          if (settings.prompt case final prompt? when prompt.trim().isNotEmpty)
+          if (toolInstructions != null)
+            {
+              'role': 'system',
+              'content': [settings.prompt, toolInstructions]
+                  .whereType<String>()
+                  .where((text) => text.trim().isNotEmpty)
+                  .join('\n\n'),
+            }
+          else if (settings.prompt case final prompt?
+              when prompt.trim().isNotEmpty)
             {'role': 'system', 'content': prompt},
           for (final message in messages)
             if (message.role == MessageRole.user || message.text.isNotEmpty)
@@ -65,6 +91,7 @@ class OllamaService {
                 if (includePhotos && message.photo != null)
                   'images': [base64Encode(message.photo!.bytes)],
               },
+          ...continuation,
         ],
       });
     final response = await _http
@@ -91,7 +118,18 @@ class OllamaService {
         }
         if (message['content'] case final String content
             when content.isNotEmpty) {
-          yield parser.add(content);
+          final parsed = parser.add(content);
+          yield ChatDelta(
+            text: parsed.text,
+            thinking: parsed.thinking,
+            wireContent: content,
+          );
+        }
+        if (message['tool_calls'] case final List<Object?> rawCalls
+            when tools.isNotEmpty) {
+          yield ChatDelta(
+            toolCalls: [for (final item in rawCalls) decodeObject(item)],
+          );
         }
       }
       if (event['done'] == true) {

@@ -391,6 +391,10 @@ class _ChatPageState extends ConsumerState<ChatPage>
                     ],
                   ),
           ),
+          if (state.agentAvailable &&
+              !state.loading &&
+              state.startupError == null)
+            _AgentControls(state: state),
           if (!state.loading && state.startupError == null)
             usesCupertino
                 ? _buildIosComposer(state, ready)
@@ -786,6 +790,71 @@ class _ChatPageState extends ConsumerState<ChatPage>
       ),
     );
   }
+}
+
+class _AgentControls extends StatelessWidget {
+  const _AgentControls({required this.state});
+
+  final ChatController state;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 800),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          children: [
+            Tooltip(
+              message: state.supportsTools
+                  ? 'Локальный Python и поиск в интернете'
+                  : 'Для агента нужна модель с поддержкой инструментов',
+              child: FilterChip(
+                avatar: const Icon(Icons.bolt_outlined, size: 18),
+                label: const Text('Агент'),
+                selected: state.agentMode,
+                onSelected:
+                    state.busy || (!state.supportsTools && !state.agentMode)
+                    ? null
+                    : (enabled) async {
+                        try {
+                          await state.setAgentMode(enabled);
+                        } on Object catch (error) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  ChatController.errorMessage(error),
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                      },
+              ),
+            ),
+            if (state.agentProgress case final tool?) ...[
+              const SizedBox(width: 8),
+              const SizedBox.square(
+                dimension: 14,
+                child: PlatformSpinner(small: true),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    tool.progressLabel,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 String _tunnelLabel(TunnelStatus status) => switch (status) {

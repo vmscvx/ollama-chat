@@ -10,6 +10,7 @@ import 'package:markdown/markdown.dart' as md;
 import '../../core/models.dart';
 import '../../core/theme/platform_button.dart';
 import '../../core/theme/platform_widgets.dart';
+import 'agent_details.dart';
 
 Future<void> copyText(BuildContext context, String text) async {
   await Clipboard.setData(ClipboardData(text: text));
@@ -157,6 +158,8 @@ class ChatMessageView extends StatelessWidget {
                     ),
                   if (message.text.isNotEmpty)
                     _ResponseMarkdown(text: message.text),
+                  if (message.agentSteps.isNotEmpty)
+                    AgentDetails(message.agentSteps),
                   if (streaming &&
                       message.text.isEmpty &&
                       message.thinking.isEmpty)

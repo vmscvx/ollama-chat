@@ -27,6 +27,12 @@ class SecretStore {
 
   final FlutterSecureStorage _storage;
 
+  Future<String?> langSearchKey() => _storage.read(key: 'agent:langsearch');
+
+  Future<void> saveLangSearchKey(String value) => value.isEmpty
+      ? _storage.delete(key: 'agent:langsearch')
+      : _storage.write(key: 'agent:langsearch', value: value);
+
   Future<SshCredentials> credentials(String id) async {
     final value = await _storage.read(key: 'ssh:credentials:$id');
     if (value == null) return const SshCredentials();

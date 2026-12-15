@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'agent_models.dart';
+
 typedef Json = Map<String, Object?>;
 
 const maximumPhotoBytes = 1024 * 1024;
@@ -145,6 +147,7 @@ class ChatSummary {
     required this.updatedAt,
     this.model = '',
     this.settings = const GenerationSettings(),
+    this.agent = false,
   });
 
   final String id;
@@ -152,18 +155,21 @@ class ChatSummary {
   final DateTime updatedAt;
   final String model;
   final GenerationSettings settings;
+  final bool agent;
 
   ChatSummary copyWith({
     String? title,
     DateTime? updatedAt,
     String? model,
     GenerationSettings? settings,
+    bool? agent,
   }) => ChatSummary(
     id: id,
     title: title ?? this.title,
     updatedAt: updatedAt ?? this.updatedAt,
     model: model ?? this.model,
     settings: settings ?? this.settings,
+    agent: agent ?? this.agent,
   );
 }
 
@@ -190,6 +196,7 @@ class ChatMessage {
     this.model = '',
     this.photo,
     this.interrupted = false,
+    this.agentSteps = const [],
   });
 
   final String id;
@@ -199,6 +206,7 @@ class ChatMessage {
   final String model;
   final PhotoAttachment? photo;
   final bool interrupted;
+  final List<AgentStep> agentSteps;
 }
 
 class PromptPreset {

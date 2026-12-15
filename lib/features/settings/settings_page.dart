@@ -120,6 +120,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (confirmed == true) await state.deleteProfile(profile.id);
   }
 
+  Future<void> _editSearchKey(ChatController state) async {
+    try {
+      final saved = await state.secrets.langSearchKey();
+      if (!mounted) return;
+      final key = await showDialog<String>(
+        context: context,
+        builder: (_) => _SearchKeyDialog(saved ?? ''),
+      );
+      if (key == null) return;
+      await state.secrets.saveLangSearchKey(key);
+      _toast(
+        key.isEmpty ? 'Ключ LangSearch удалён.' : 'Ключ LangSearch сохранён.',
+      );
+    } on Object catch (error) {
+      _report(error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(chatProvider);
@@ -260,6 +278,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
       ]),
       if (!usesCupertino) const Divider(),
+      if (state.agentAvailable) ...[
+        const Divider(),
+        ..._section('Агент', [
+          PlatformRow(
+            leading: const Icon(Icons.travel_explore_outlined),
+            title: const Text('Ключ LangSearch'),
+            subtitle: const Text('Для поиска в интернете из режима агента'),
+            onTap: state.busy ? null : () => _editSearchKey(state),
+          ),
+        ]),
+      ],
       ..._section('Локальные данные', [
         PlatformRow(
           leading: Icon(
@@ -321,6 +350,53 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
           ...rows,
         ];
+}
+
+class _SearchKeyDialog extends StatefulWidget {
+  const _SearchKeyDialog(this.initial);
+
+  final String initial;
+
+  @override
+  State<_SearchKeyDialog> createState() => _SearchKeyDialogState();
+}
+
+class _SearchKeyDialogState extends State<_SearchKeyDialog> {
+  late final _input = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _save() => Navigator.pop(context, _input.text.trim());
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Ключ LangSearch'),
+    content: TextField(
+      controller: _input,
+      obscureText: true,
+      autocorrect: false,
+      enableSuggestions: false,
+      maxLength: 512,
+      decoration: const InputDecoration(hintText: 'Вставьте API-ключ'),
+      onSubmitted: (_) => _save(),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Отмена'),
+      ),
+      if (widget.initial.isNotEmpty)
+        TextButton(
+          onPressed: () => Navigator.pop(context, ''),
+          child: const Text('Удалить'),
+        ),
+      FilledButton(onPressed: _save, child: const Text('Сохранить')),
+    ],
+  );
 }
 
 class _ProfilePage extends StatefulWidget {

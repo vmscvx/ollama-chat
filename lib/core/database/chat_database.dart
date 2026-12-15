@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
+import '../agent_models.dart';
 import '../models.dart';
 
 class ChatDatabase {
@@ -22,13 +23,23 @@ class ChatDatabase {
 
   Future<Database> _open() async => openDatabase(
     path.join(await _databaseDirectory(), 'ollama_chat.db'),
-    version: 1,
+    version: 2,
     onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+    onUpgrade: (db, previous, _) async {
+      if (previous < 2) {
+        await db.execute(
+          'ALTER TABLE chats ADD COLUMN agent INTEGER NOT NULL DEFAULT 0',
+        );
+        await db.execute(
+          "ALTER TABLE messages ADD COLUMN agent_steps TEXT NOT NULL DEFAULT '[]'",
+        );
+      }
+    },
     onCreate: (db, version) async {
       await db.execute('''
         CREATE TABLE chats (
           id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL,
-          model TEXT NOT NULL, settings TEXT NOT NULL
+          model TEXT NOT NULL, settings TEXT NOT NULL, agent INTEGER NOT NULL DEFAULT 0
         )
       ''');
       await db.execute('''
@@ -37,7 +48,8 @@ class ChatDatabase {
           chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
           position INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
           thinking TEXT NOT NULL, model TEXT NOT NULL, photo BLOB,
-          interrupted INTEGER NOT NULL, UNIQUE(chat_id, position)
+          interrupted INTEGER NOT NULL, agent_steps TEXT NOT NULL DEFAULT '[]',
+          UNIQUE(chat_id, position)
         )
       ''');
       await db.execute('CREATE INDEX chats_updated ON chats(updated_at DESC)');
@@ -253,6 +265,7 @@ class ChatDatabase {
                 'updated_at': chat.updatedAt.millisecondsSinceEpoch,
                 'model': chat.model,
                 'settings': chat.settings.toJson(),
+                if (chat.agent) 'agent': 1,
                 'messages': [
                   for (final message in await _readMessages(tx, chat.id))
                     {
@@ -262,6 +275,10 @@ class ChatDatabase {
                       'thinking': message.thinking,
                       'model': message.model,
                       'interrupted': message.interrupted ? 1 : 0,
+                      if (message.agentSteps.isNotEmpty)
+                        'agent_steps': [
+                          for (final step in message.agentSteps) step.toJson(),
+                        ],
                       if (message.photo case final photo?)
                         'photo': base64Encode(photo.bytes),
                     },
@@ -307,6 +324,7 @@ class ChatDatabase {
           final restored = _messageFromRow({
             ...message,
             'photo': encoded == null ? null : base64Decode(encoded),
+            'agent_steps': jsonEncode(message['agent_steps'] ?? const []),
           });
           await tx.insert('messages', _messageRow(chat.id, position, restored));
         }
@@ -336,6 +354,7 @@ class ChatDatabase {
     'updated_at': chat.updatedAt.millisecondsSinceEpoch,
     'model': chat.model,
     'settings': jsonEncode(chat.settings.toJson()),
+    'agent': chat.agent ? 1 : 0,
   };
 
   ChatSummary _chatFromRow(Json row) => ChatSummary(
@@ -343,6 +362,7 @@ class ChatDatabase {
     title: row['title'] as String,
     updatedAt: DateTime.fromMillisecondsSinceEpoch(row['updated_at'] as int),
     model: row['model'] as String,
+    agent: row['agent'] == 1,
     settings: GenerationSettings.fromJson(
       decodeObject(jsonDecode(row['settings'] as String)),
     ),
@@ -364,6 +384,9 @@ class ChatDatabase {
     'model': message.model,
     'photo': message.photo?.bytes,
     'interrupted': message.interrupted ? 1 : 0,
+    'agent_steps': jsonEncode([
+      for (final step in message.agentSteps) step.toJson(),
+    ]),
   };
 
   ChatMessage _messageFromRow(Json row) => ChatMessage(
@@ -377,5 +400,8 @@ class ChatDatabase {
       _ => null,
     },
     interrupted: row['interrupted'] == 1,
+    agentSteps: AgentStep.readList(
+      jsonDecode(row['agent_steps'] as String? ?? '[]'),
+    ),
   );
 }

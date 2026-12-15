@@ -9,8 +9,11 @@ import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/database/chat_database.dart';
+import '../../core/agent_models.dart';
 import '../../core/models.dart';
 import '../../core/security/secret_store.dart';
+import '../agent/agent_service.dart';
+import '../agent/agent_web.dart';
 import '../llm_providers/ollama_service.dart';
 import '../ssh_tunnel/ssh_tunnel.dart';
 
@@ -24,6 +27,7 @@ class ChatController extends ChangeNotifier {
       HttpClient()..connectionTimeout = const Duration(seconds: 12),
     );
     _ollama = OllamaService(_http);
+    _agent = AgentService(_ollama, AgentWeb(_http));
     _tunnel = SshTunnel(secrets, _onTunnelChange);
   }
 
@@ -32,9 +36,10 @@ class ChatController extends ChangeNotifier {
   final _uuid = const Uuid();
   late final http.Client _http;
   late final OllamaService _ollama;
+  late final AgentService _agent;
   late final SshTunnel _tunnel;
   late final HostTrustPrompt _confirmHost;
-  final _vision = <String, bool>{};
+  final _capabilities = <String, Set<String>>{};
   Future<void>? _refresh;
   Completer<void>? _abort;
   Timer? _reconnect;
@@ -50,6 +55,7 @@ class ChatController extends ChangeNotifier {
   String? connectionError;
   String? replyError;
   String? tunnelError;
+  AgentTool? agentProgress;
   TunnelStatus tunnelStatus = TunnelStatus.disconnected;
   ThemeMode theme = ThemeMode.dark;
   GenerationSettings defaults = const GenerationSettings();
@@ -62,7 +68,10 @@ class ChatController extends ChangeNotifier {
   String _newChatModel = '';
   String get model =>
       (chat?.model.isNotEmpty ?? false) ? chat!.model : _newChatModel;
-  bool get supportsPhotos => _vision[model] ?? false;
+  bool get supportsPhotos => _capabilities[model]?.contains('vision') ?? false;
+  bool get agentAvailable => Platform.isAndroid;
+  bool get agentMode => agentAvailable && (chat?.agent ?? false);
+  bool get supportsTools => _capabilities[model]?.contains('tools') ?? false;
   bool get generating => _abort != null;
   bool get busy => generating || switching;
 
@@ -136,7 +145,9 @@ class ChatController extends ChangeNotifier {
       if (model.isEmpty || (chat == null && !models.contains(model))) {
         _newChatModel = models.firstOrNull ?? '';
       }
-      if (models.contains(model)) await _readVision(selected, model, revision);
+      if (models.contains(model)) {
+        await _readCapabilities(selected, model, revision);
+      }
       _reconnectAttempts = 0;
     } on Object catch (error) {
       if (revision == _catalogRevision) connectionError = errorMessage(error);
@@ -154,23 +165,23 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<bool> _readVision(
+  Future<Set<String>> _readCapabilities(
     OllamaProfile selected,
     String model,
     int revision,
   ) async {
-    final cached = _vision[model];
+    final cached = _capabilities[model];
     if (cached != null) return cached;
     try {
-      final found = await _ollama.hasVision(selected.endpoint, model);
+      final found = await _ollama.capabilities(selected.endpoint, model);
       if (revision == _catalogRevision) {
-        _vision[model] = found;
+        _capabilities[model] = found;
         _notify();
       }
       return found;
     } on Object {
       // Older versions can still be used for text chat if model capabilities are absent.
-      return false;
+      return const {};
     }
   }
 
@@ -205,7 +216,7 @@ class ChatController extends ChangeNotifier {
       await database.setPreference('profile', selected?.id ?? '');
       profile = selected;
       models = const [];
-      _vision.clear();
+      _capabilities.clear();
       loadingModels = false;
       connectionError = null;
       _newChatModel = '';
@@ -251,7 +262,18 @@ class ChatController extends ChangeNotifier {
     await database.setPreference('model', selected);
     _notify();
     final server = profile;
-    if (server != null) await _readVision(server, selected, _catalogRevision);
+    if (server != null) {
+      await _readCapabilities(server, selected, _catalogRevision);
+    }
+  }
+
+  Future<void> setAgentMode(bool enabled) async {
+    if (!agentAvailable || busy || (enabled && !supportsTools)) return;
+    final updated = (chat ?? _newChat()).copyWith(agent: enabled);
+    if (messages.isNotEmpty) await database.saveChat(updated);
+    chat = updated;
+    replyError = null;
+    _notify();
   }
 
   Future<void> setTheme(ThemeMode mode) async {
@@ -325,7 +347,7 @@ class ChatController extends ChangeNotifier {
     }
     final server = profile;
     if (server != null && models.contains(model)) {
-      await _readVision(server, model, _catalogRevision);
+      await _readCapabilities(server, model, _catalogRevision);
     }
   }
 
@@ -394,6 +416,15 @@ class ChatController extends ChangeNotifier {
     replyError = null;
 
     final current = chat ?? _newChat();
+    final useAgent = agentAvailable && current.agent;
+    if (useAgent && !supportsTools) {
+      replyError =
+          'Выбранная модель не поддерживает инструменты режима агента.';
+      _abort = null;
+      abort.complete();
+      _notify();
+      return;
+    }
     final updated = current.copyWith(
       model: chosenModel,
       updatedAt: DateTime.now(),
@@ -403,6 +434,7 @@ class ChatController extends ChangeNotifier {
     final responseId = newId();
     final answer = StringBuffer();
     final thinking = StringBuffer();
+    final steps = <AgentStep>[];
     ChatMessage response({required bool interrupted}) => ChatMessage(
       id: responseId,
       role: MessageRole.assistant,
@@ -410,6 +442,7 @@ class ChatController extends ChangeNotifier {
       thinking: thinking.toString(),
       model: chosenModel,
       interrupted: interrupted,
+      agentSteps: List.unmodifiable(steps),
     );
 
     var persisted = false;
@@ -427,27 +460,56 @@ class ChatController extends ChangeNotifier {
       await database.setPreference('chat', updated.id);
       if (abort.isCompleted) return;
       await _ensureConnection(selected);
-      final includePhotos = await _readVision(
+      final capabilities = await _readCapabilities(
         selected,
         chosenModel,
         _catalogRevision,
       );
       if (abort.isCompleted) return;
+      final includePhotos = capabilities.contains('vision');
+      final settings = updated.settings.withDefaults(defaults);
       final clock = Stopwatch()..start();
       var paintedAt = 0;
       var savedAt = 0;
-      await for (final delta in _ollama.chat(
-        base: selected.endpoint,
-        model: chosenModel,
-        settings: updated.settings.withDefaults(defaults),
-        messages: history,
-        includePhotos: includePhotos,
-        abort: abort.future,
-      )) {
+      final stream = useAgent
+          ? _agent.respond(
+              base: selected.endpoint,
+              model: chosenModel,
+              settings: settings,
+              messages: history,
+              includePhotos: includePhotos,
+              session: responseId,
+              searchKey: await secrets.langSearchKey(),
+              stop: abort,
+              onProgress: (tool) {
+                agentProgress = tool;
+                _notify();
+              },
+              onStep: (step) async {
+                steps.add(step);
+                messages = [...history, response(interrupted: false)];
+                _notify();
+                await database.updateResponse(
+                  updated.id,
+                  history.length,
+                  response(interrupted: true),
+                );
+              },
+            )
+          : _ollama.chat(
+              base: selected.endpoint,
+              model: chosenModel,
+              settings: settings,
+              messages: history,
+              includePhotos: includePhotos,
+              abort: abort.future,
+            );
+      await for (final delta in stream) {
+        if (delta.resetText) answer.clear();
         answer.write(delta.text);
         thinking.write(delta.thinking);
         final now = clock.elapsedMilliseconds;
-        if (now - paintedAt >= 33) {
+        if (delta.resetText || now - paintedAt >= 33) {
           paintedAt = now;
           messages = [...history, response(interrupted: false)];
           _notify();
@@ -482,6 +544,7 @@ class ChatController extends ChangeNotifier {
       }
       if (!abort.isCompleted) abort.complete();
       _abort = null;
+      agentProgress = null;
       _notify();
     }
   }
