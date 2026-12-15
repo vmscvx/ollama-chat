@@ -1,40 +1,52 @@
-name: iOS
+name: iOS Simulator Preview
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'ios/**'
-      - 'lib/**'
-      - 'pubspec.*'
-      - '.github/workflows/ios.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build-ios:
+  preview:
     runs-on: macos-26
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v6
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.3'
           cache: true
-      - run: xcodebuild -version
       - run: flutter pub get --enforce-lockfile
-      - run: flutter build ios --release --no-codesign --no-pub --build-number "$GITHUB_RUN_NUMBER"
-      - name: Package unsigned IPA
+      - run: flutter build ios --simulator --debug --no-pub --no-codesign --target lib/ios_preview.dart
+      - name: Boot iPhone Simulator and capture both appearances
+        shell: bash
         run: |
-          mkdir -p build/ios/unsigned/Payload
-          ditto build/ios/iphoneos/Runner.app build/ios/unsigned/Payload/Runner.app
-          test -x build/ios/unsigned/Payload/Runner.app/Runner
-          test ! -f build/ios/unsigned/Payload/Runner.app/embedded.mobileprovision
-          ditto -c -k --keepParent build/ios/unsigned/Payload build/ios/app-unsigned.ipa
-          unzip -tq build/ios/app-unsigned.ipa
+          xcodebuild -version
+          device="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          for runtime, devices in sorted(runtimes.items(), reverse=True):
+              if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-26"):
+                  continue
+              for device in devices:
+                  if device["name"] == "iPhone 17":
+                      print(device["udid"])
+                      raise SystemExit
+          raise SystemExit("iPhone 17 simulator unavailable")
+          ')"
+          xcrun simctl boot "$device"
+          mkdir -p build/ios/preview
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance dark
+          xcrun simctl install "$device" build/ios/iphonesimulator/Runner.app
+          xcrun simctl launch "$device" io.github.vmscvx.ollamaChat
+          sleep 10
+          xcrun simctl io "$device" screenshot build/ios/preview/chat-dark.png
+          xcrun simctl ui "$device" appearance light
+          sleep 2
+          xcrun simctl io "$device" screenshot build/ios/preview/chat-light.png
       - uses: actions/upload-artifact@v6
         with:
-          name: app-unsigned.ipa
-          path: build/ios/app-unsigned.ipa
+          name: ios-simulator-preview
+          path: build/ios/preview/*.png
           if-no-files-found: error
