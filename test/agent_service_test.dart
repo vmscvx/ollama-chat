@@ -34,6 +34,9 @@ void main() {
             'query': 'Python release',
             'count': 5,
             'freshness': 'oneWeek',
+            'contents': {
+              'text': {'max_characters': 720},
+            },
           });
           return http.Response(
             jsonEncode({
@@ -62,7 +65,10 @@ void main() {
           2 => _tool('run_python', {'code': 'import pandas as pd'}),
           _ => _stream([
             {
-              'message': {'content': 'Результат готов.'},
+              'message': {
+                'content':
+                    'Результат готов. [Python](https://www.python.org/downloads/)',
+              },
               'done': true,
             },
           ]),
@@ -88,7 +94,10 @@ void main() {
       });
 
       final deltas = await _respond(api, stop, steps).toList();
-      expect(deltas.map((delta) => delta.text).join(), 'Результат готов.');
+      expect(
+        deltas.map((delta) => delta.text).join(),
+        'Результат готов. [Python](https://www.python.org/downloads/)',
+      );
       expect(steps.map((step) => step.tool), [
         AgentTool.search,
         AgentTool.python,
@@ -118,6 +127,103 @@ void main() {
       expect(calls.map((call) => call.method), ['runPython', 'closePython']);
     },
   );
+
+  test(
+    'retries an ungrounded draft using the requested site results',
+    () async {
+      const source = 'https://www.metacritic.com/game/example-fixture/';
+      const answer = 'Оценка 91/100. [Metacritic]($source)';
+      final requests = <Json>[];
+      final steps = <AgentStep>[];
+      final api = MockClient((request) async {
+        final body = decodeObject(jsonDecode(request.body));
+        if (request.url.host == 'api.langsearch.com') {
+          expect(body['includeDomains'], ['metacritic.com']);
+          return http.Response(
+            jsonEncode({
+              'code': '200',
+              'data': {
+                'webPages': {
+                  'value': [
+                    {
+                      'name': 'Example Fixture',
+                      'url': source,
+                      'text':
+                          'PS5 Metascore 91 out of 100, based on 12 reviews.',
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+          );
+        }
+        requests.add(body);
+        final messages = (body['messages'] as List<Object?>).whereType<Json>();
+        expect(
+          messages.first['content'],
+          matches(r"Today on the user's device is \d{4}-\d{2}-\d{2}"),
+        );
+        if (requests.length == 1) {
+          return _tool('web_search', {
+            'query': 'Example Fixture',
+            'domain': 'metacritic.com',
+          });
+        }
+        expect(messages.last['tool_name'], 'web_search');
+        expect(messages.last['content'], contains('Metascore 91'));
+        expect(messages.last['content'], contains(source));
+        if (requests.length == 3) expect(body.containsKey('tools'), isFalse);
+        return _stream([
+          {
+            'message': {
+              'content': requests.length == 2
+                  ? 'Игру ещё не выпустили.'
+                  : answer,
+            },
+            'done': true,
+          },
+        ]);
+      });
+      addTearDown(api.close);
+
+      final deltas = await _respond(api, Completer<void>(), steps).toList();
+      expect(deltas.map((delta) => delta.text).join(), answer);
+      expect(requests, hasLength(3));
+      expect(steps.single.sources.single.url.toString(), source);
+    },
+  );
+
+  test('an empty web search cannot become a factual answer', () async {
+    final steps = <AgentStep>[];
+    var chats = 0;
+    final api = MockClient((request) async {
+      if (request.url.host == 'api.langsearch.com') {
+        return http.Response(
+          '{"code":200,"data":{"webPages":{"value":[]}}}',
+          200,
+        );
+      }
+      if (++chats == 1) {
+        return _tool('web_search', {'query': 'Example Fixture'});
+      }
+      return _stream([
+        {
+          'message': {'content': 'Оценка 99/100.'},
+          'done': true,
+        },
+      ]);
+    });
+    addTearDown(api.close);
+
+    final deltas = await _respond(api, Completer<void>(), steps).toList();
+    expect(
+      deltas.map((delta) => delta.text).join(),
+      'Не удалось подтвердить ответ по доступным веб-источникам.',
+    );
+    expect(steps.single.sources, isEmpty);
+    expect(chats, 2);
+  });
 
   test(
     'stop closes the Android Python session and prevents another Ollama turn',

@@ -21,8 +21,9 @@ class AgentWeb {
     String query,
     String? freshness,
     String? key,
-    Future<void> stop,
-  ) async {
+    Future<void> stop, {
+    String? domain,
+  }) async {
     if (key == null || key.isEmpty) {
       throw const AgentToolException('Добавьте ключ LangSearch в настройках.');
     }
@@ -44,6 +45,10 @@ class AgentWeb {
               'query': query,
               'count': 5,
               'freshness': freshness ?? 'noLimit',
+              'contents': {
+                'text': {'max_characters': 720},
+              },
+              if (domain != null) 'includeDomains': [domain],
             });
       final response = await _http.send(request);
       if (response.statusCode != 200) {
@@ -52,9 +57,9 @@ class AgentWeb {
       }
       final bytes = await _limitedBytes(response.stream, 131072);
       final payload = decodeObject(jsonDecode(utf8.decode(bytes)));
-      final code = payload['code'];
+      final code = int.tryParse('${payload['code']}');
       if (code != 200) {
-        throw _searchFailure(int.tryParse('$code') ?? 500);
+        throw _searchFailure(code ?? 500);
       }
       final data = decodeObject(payload['data']);
       final results = decodeObject(data['webPages'])['value'] as List<Object?>;
@@ -69,12 +74,16 @@ class AgentWeb {
         if (source == null) continue;
         sources.add(source);
         final date = row['datePublished'];
+        final pageText = row['text'];
+        final excerpt = pageText is String && pageText.trim().isNotEmpty
+            ? pageText
+            : row['snippet'] as String? ?? '';
         excerpts.add(
           [
             source.title,
             source.url.toString(),
             if (date is String && date.isNotEmpty) limitAgentText(date, 64),
-            limitAgentText('${row['snippet'] ?? ''}', 800),
+            limitAgentText(excerpt, 720),
           ].join('\n'),
         );
       }
@@ -168,6 +177,9 @@ class AgentWeb {
       if (contentType != 'text/plain') {
         final page = html.parse(raw);
         title = page.querySelector('title')?.text.trim() ?? uri.host;
+        final description = page
+            .querySelector('meta[name="description"]')
+            ?.attributes['content'];
         for (final element in page.querySelectorAll(
           'script, style, noscript, template, svg, iframe, nav, footer, form',
         )) {
@@ -177,7 +189,10 @@ class AgentWeb {
             page.querySelector('main') ??
             page.querySelector('article') ??
             page.body;
-        text = main?.text ?? '';
+        text = [
+          if (description != null) limitAgentText(description, 700),
+          main?.text ?? '',
+        ].join('\n');
       }
       text = limitAgentText(text.replaceAll(RegExp(r'\s+'), ' ').trim(), 6500);
       if (text.isEmpty) {
