@@ -9,14 +9,16 @@ permissions:
 jobs:
   preview:
     runs-on: macos-26
-    timeout-minutes: 18
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v6
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.3'
           cache: true
-      - name: Boot iPhone Simulator
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ios --simulator --debug --no-pub --no-codesign --target lib/ios_preview.dart
+      - name: Boot iPhone Simulator and capture both appearances
         shell: bash
         run: |
           xcodebuild -version
@@ -32,24 +34,17 @@ jobs:
                       raise SystemExit
           raise SystemExit("iPhone 17 simulator unavailable")
           ')"
-          echo "PREVIEW_DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device"
-      - run: flutter pub get --enforce-lockfile
-      - run: flutter build ios --simulator --debug --no-pub --no-codesign --target lib/ios_preview.dart
-      - name: Capture dark and light appearances
-        shell: bash
-        run: |
           mkdir -p build/ios/preview
-          xcrun simctl bootstatus "$PREVIEW_DEVICE" -b
-          xcrun simctl status_bar "$PREVIEW_DEVICE" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
-          xcrun simctl ui "$PREVIEW_DEVICE" appearance dark
-          xcrun simctl install "$PREVIEW_DEVICE" build/ios/iphonesimulator/Runner.app
-          xcrun simctl launch "$PREVIEW_DEVICE" io.github.vmscvx.ollamaChat
-          sleep 6
-          xcrun simctl io "$PREVIEW_DEVICE" screenshot build/ios/preview/chat-dark.png
-          xcrun simctl ui "$PREVIEW_DEVICE" appearance light
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance dark
+          xcrun simctl install "$device" build/ios/iphonesimulator/Runner.app
+          xcrun simctl launch "$device" io.github.vmscvx.ollamaChat
+          sleep 10
+          xcrun simctl io "$device" screenshot build/ios/preview/chat-dark.png
+          xcrun simctl ui "$device" appearance light
           sleep 2
-          xcrun simctl io "$PREVIEW_DEVICE" screenshot build/ios/preview/chat-light.png
+          xcrun simctl io "$device" screenshot build/ios/preview/chat-light.png
       - uses: actions/upload-artifact@v6
         with:
           name: ios-simulator-preview

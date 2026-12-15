@@ -95,6 +95,7 @@ class _OllamaChatAppState extends ConsumerState<OllamaChatApp>
               data: ios.CupertinoThemeData(
                 brightness: theme.brightness,
                 primaryColor: theme.colorScheme.primary,
+                primaryContrastingColor: theme.colorScheme.onPrimary,
               ),
               child: child!,
             );
