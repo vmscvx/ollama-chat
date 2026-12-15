@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart' as ios;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/models.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/platform_widgets.dart';
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_page.dart';
 
@@ -38,9 +40,9 @@ class _OllamaChatAppState extends ConsumerState<OllamaChatApp>
   Future<bool> _confirmHost(OllamaProfile profile, String fingerprint) async {
     final dialogContext = _navigatorKey.currentContext;
     if (dialogContext == null || !mounted) return false;
-    return await showDialog<bool>(
+    return await showPlatformDialog<bool>(
           context: dialogContext,
-          builder: (context) => AlertDialog(
+          builder: (context) => PlatformDialog(
             title: const Text('Доверять SSH-серверу?'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -54,11 +56,12 @@ class _OllamaChatAppState extends ConsumerState<OllamaChatApp>
               ],
             ),
             actions: [
-              TextButton(
+              PlatformDialogAction(
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text('Отмена'),
               ),
-              FilledButton(
+              PlatformDialogAction(
+                primary: true,
                 onPressed: () => Navigator.pop(context, true),
                 child: const Text('Доверять'),
               ),
@@ -83,8 +86,20 @@ class _OllamaChatAppState extends ConsumerState<OllamaChatApp>
     supportedLocales: const [Locale('ru'), Locale('en')],
     locale: const Locale('ru'),
     themeMode: ref.watch(chatProvider.select((state) => state.theme)),
-    theme: appTheme(Brightness.light),
-    darkTheme: appTheme(Brightness.dark),
+    theme: appTheme(Brightness.light, cupertino: usesCupertino),
+    darkTheme: appTheme(Brightness.dark, cupertino: usesCupertino),
+    builder: usesCupertino
+        ? (context, child) {
+            final theme = Theme.of(context);
+            return ios.CupertinoTheme(
+              data: ios.CupertinoThemeData(
+                brightness: theme.brightness,
+                primaryColor: theme.colorScheme.primary,
+              ),
+              child: child!,
+            );
+          }
+        : null,
     home: const ChatPage(),
   );
 }

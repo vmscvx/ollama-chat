@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart' as ios;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_highlight/flutter_highlight.dart';
@@ -7,6 +8,8 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../core/models.dart';
+import '../../core/theme/platform_button.dart';
+import '../../core/theme/platform_widgets.dart';
 
 Future<void> copyText(BuildContext context, String text) async {
   await Clipboard.setData(ClipboardData(text: text));
@@ -113,24 +116,37 @@ class ChatMessageView extends StatelessWidget {
                           color: colors.surfaceContainerLow,
                           borderRadius: BorderRadius.circular(16),
                         ),
-                        child: ExpansionTile(
-                          shape: const Border(),
-                          collapsedShape: const Border(),
-                          dense: true,
-                          leading: const Icon(
-                            Icons.psychology_outlined,
-                            size: 20,
-                          ),
-                          title: const Text('Ход мыслей'),
-                          expandedAlignment: Alignment.centerLeft,
-                          childrenPadding: const EdgeInsets.fromLTRB(
-                            16,
-                            0,
-                            16,
-                            14,
-                          ),
-                          children: [SelectableText(message.thinking)],
-                        ),
+                        child: usesCupertino
+                            ? ios.CupertinoExpansionTile(
+                                title: const Text('Ход мыслей'),
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    14,
+                                  ),
+                                  child: SelectableText(message.thinking),
+                                ),
+                              )
+                            : ExpansionTile(
+                                shape: const Border(),
+                                collapsedShape: const Border(),
+                                dense: true,
+                                leading: const Icon(
+                                  Icons.psychology_outlined,
+                                  size: 20,
+                                ),
+                                title: const Text('Ход мыслей'),
+                                expandedAlignment: Alignment.centerLeft,
+                                childrenPadding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  14,
+                                ),
+                                children: [SelectableText(message.thinking)],
+                              ),
                       ),
                     ),
                   if (message.text.isNotEmpty)
@@ -142,7 +158,7 @@ class ChatMessageView extends StatelessWidget {
                       padding: EdgeInsets.symmetric(vertical: 8),
                       child: SizedBox.square(
                         dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: PlatformSpinner(small: true),
                       ),
                     ),
                   if (message.interrupted)
@@ -164,19 +180,22 @@ class ChatMessageView extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (message.text.isNotEmpty)
-                        IconButton(
+                        PlatformIconButton(
+                          iosIcon: ios.CupertinoIcons.doc_on_doc,
                           tooltip: 'Копировать сообщение',
                           icon: const Icon(Icons.content_copy, size: 17),
                           onPressed: () => copyText(context, message.text),
                         ),
                       if (onEdit != null)
-                        IconButton(
+                        PlatformIconButton(
+                          iosIcon: ios.CupertinoIcons.pencil,
                           tooltip: 'Редактировать',
                           icon: const Icon(Icons.edit_outlined, size: 18),
                           onPressed: onEdit,
                         ),
                       if (onRegenerate != null)
-                        IconButton(
+                        PlatformIconButton(
+                          iosIcon: ios.CupertinoIcons.arrow_clockwise,
                           tooltip: 'Повторить генерацию',
                           icon: const Icon(Icons.refresh, size: 20),
                           onPressed: onRegenerate,
@@ -252,7 +271,8 @@ class _CodeBlockBuilder extends MarkdownElementBuilder {
                   style: theme.textTheme.labelMedium,
                 ),
               ),
-              IconButton(
+              PlatformIconButton(
+                iosIcon: ios.CupertinoIcons.doc_on_doc,
                 tooltip: 'Копировать код',
                 onPressed: () => copyText(context, code),
                 icon: const Icon(Icons.content_copy, size: 17),

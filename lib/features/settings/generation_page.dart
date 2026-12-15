@@ -1,7 +1,10 @@
+import 'package:cupertino_ui/cupertino_ui.dart' as ios;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import '../../core/theme/platform_button.dart';
+import '../../core/theme/platform_widgets.dart';
 import '../chat/chat_controller.dart';
 
 class GenerationPage extends ConsumerStatefulWidget {
@@ -107,14 +110,13 @@ class _GenerationPageState extends ConsumerState<GenerationPage> {
   }
 
   Future<void> _choosePreset(List<PromptPreset> presets) async {
-    final selected = await showModalBottomSheet<PromptPreset>(
+    final selected = await showPlatformSheet<PromptPreset>(
       context: context,
-      useSafeArea: true,
       builder: (context) => ListView(
         shrinkWrap: true,
         children: [
           for (final preset in presets)
-            ListTile(
+            PlatformRow(
               title: Text(preset.name),
               subtitle: Text(
                 preset.prompt,
@@ -139,15 +141,24 @@ class _GenerationPageState extends ConsumerState<GenerationPage> {
     final defaults = widget.forChat
         ? state.defaults
         : const GenerationSettings();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.forChat ? 'Настройки чата' : 'Параметры генерации'),
-      ),
+    return PlatformPage(
+      grouped: true,
+      title: Text(widget.forChat ? 'Настройки чата' : 'Параметры генерации'),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            if (widget.forChat)
+            if (widget.forChat && usesCupertino)
+              PlatformRow(
+                title: const Text('Глобальный системный промпт'),
+                trailing: ios.CupertinoSwitch(
+                  value: _inheritPrompt,
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _inheritPrompt = value),
+                ),
+              )
+            else if (widget.forChat)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Глобальный системный промпт'),
@@ -156,7 +167,7 @@ class _GenerationPageState extends ConsumerState<GenerationPage> {
                     ? null
                     : (value) => setState(() => _inheritPrompt = value),
               ),
-            TextField(
+            PlatformField(
               controller: _prompt,
               enabled: !_saving && !_inheritPrompt,
               minLines: 4,
@@ -172,21 +183,19 @@ class _GenerationPageState extends ConsumerState<GenerationPage> {
               spacing: 8,
               children: [
                 if (state.presets.isNotEmpty)
-                  TextButton.icon(
+                  PlatformButton(
                     onPressed: _saving
                         ? null
                         : () => _choosePreset(state.presets),
                     icon: const Icon(Icons.bookmarks_outlined),
-                    label: const Text('Выбрать пресет'),
+                    child: const Text('Выбрать пресет'),
                   ),
-                TextButton(
+                PlatformButton(
                   onPressed: _saving
                       ? null
-                      : () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder: (_) => const PresetsPage(),
-                          ),
-                        ),
+                      : () => Navigator.of(
+                          context,
+                        ).push<void>(platformRoute((_) => const PresetsPage())),
                   child: const Text('Библиотека промптов'),
                 ),
               ],
@@ -205,10 +214,20 @@ class _GenerationPageState extends ConsumerState<GenerationPage> {
               spacing: 8,
               children: [
                 for (final size in [8192, 16384, 32768])
-                  ActionChip(
-                    label: Text('$size'),
-                    onPressed: _saving ? null : () => _context.text = '$size',
-                  ),
+                  usesCupertino
+                      ? ios.CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          onPressed: _saving
+                              ? null
+                              : () => _context.text = '$size',
+                          child: Text('$size'),
+                        )
+                      : ActionChip(
+                          label: Text('$size'),
+                          onPressed: _saving
+                              ? null
+                              : () => _context.text = '$size',
+                        ),
               ],
             ),
             const SizedBox(height: 8),
@@ -226,12 +245,13 @@ class _GenerationPageState extends ConsumerState<GenerationPage> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            FilledButton(
+            PlatformButton(
+              primary: true,
               onPressed: _saving ? null : _save,
               child: const Text('Сохранить'),
             ),
             if (widget.forChat)
-              TextButton(
+              PlatformButton(
                 onPressed: _saving ? null : () => _save(reset: true),
                 child: const Text('Сбросить к глобальным'),
               ),
@@ -248,7 +268,7 @@ class _GenerationPageState extends ConsumerState<GenerationPage> {
     bool integer = false,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
-    child: TextField(
+    child: PlatformField(
       controller: controller,
       enabled: !_saving,
       keyboardType: TextInputType.numberWithOptions(decimal: !integer),
@@ -269,35 +289,36 @@ class PresetsPage extends ConsumerWidget {
     PromptPreset? preset,
   ]) => Navigator.of(
     context,
-  ).push<void>(MaterialPageRoute(builder: (_) => _PresetEditor(state, preset)));
+  ).push<void>(platformRoute((_) => _PresetEditor(state, preset)));
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(chatProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Библиотека промптов'),
-        actions: [
-          IconButton(
-            tooltip: 'Добавить пресет',
-            onPressed: () => _edit(context, state),
-            icon: const Icon(Icons.add),
-          ),
-        ],
-      ),
+    return PlatformPage(
+      grouped: true,
+      title: const Text('Библиотека промптов'),
+      actions: [
+        PlatformIconButton(
+          iosIcon: ios.CupertinoIcons.plus,
+          tooltip: 'Добавить пресет',
+          onPressed: () => _edit(context, state),
+          icon: const Icon(Icons.add),
+        ),
+      ],
       body: SafeArea(
         child: state.presets.isEmpty
             ? Center(
-                child: FilledButton.tonalIcon(
+                child: PlatformButton(
+                  primary: true,
                   onPressed: () => _edit(context, state),
                   icon: const Icon(Icons.add),
-                  label: const Text('Создать пресет'),
+                  child: const Text('Создать пресет'),
                 ),
               )
             : ListView(
                 children: [
                   for (final preset in state.presets)
-                    ListTile(
+                    PlatformRow(
                       title: Text(preset.name),
                       subtitle: Text(
                         preset.prompt,
@@ -305,22 +326,24 @@ class PresetsPage extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       onTap: () => _edit(context, state, preset),
-                      trailing: IconButton(
+                      trailing: PlatformIconButton(
+                        iosIcon: ios.CupertinoIcons.trash,
                         tooltip: 'Удалить пресет',
                         icon: const Icon(Icons.delete_outline),
                         onPressed: () async {
-                          final confirmed = await showDialog<bool>(
+                          final confirmed = await showPlatformDialog<bool>(
                             context: context,
-                            builder: (context) => AlertDialog(
+                            builder: (context) => PlatformDialog(
                               title: const Text('Удалить пресет?'),
                               content: Text(preset.name),
                               actions: [
-                                TextButton(
+                                PlatformDialogAction(
                                   onPressed: () =>
                                       Navigator.pop(context, false),
                                   child: const Text('Отмена'),
                                 ),
-                                FilledButton(
+                                PlatformDialogAction(
+                                  primary: true,
                                   onPressed: () => Navigator.pop(context, true),
                                   child: const Text('Удалить'),
                                 ),
@@ -397,17 +420,16 @@ class _PresetEditorState extends State<_PresetEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.preset == null ? 'Новый пресет' : 'Изменить пресет'),
-    ),
+  Widget build(BuildContext context) => PlatformPage(
+    grouped: true,
+    title: Text(widget.preset == null ? 'Новый пресет' : 'Изменить пресет'),
     body: SafeArea(
       child: Form(
         key: _form,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            TextFormField(
+            PlatformField(
               controller: _name,
               decoration: const InputDecoration(labelText: 'Название'),
               validator: (value) => value == null || value.trim().isEmpty
@@ -415,7 +437,7 @@ class _PresetEditorState extends State<_PresetEditor> {
                   : null,
             ),
             const SizedBox(height: 12),
-            TextFormField(
+            PlatformField(
               controller: _prompt,
               minLines: 5,
               maxLines: 14,
@@ -428,7 +450,8 @@ class _PresetEditorState extends State<_PresetEditor> {
                   : null,
             ),
             const SizedBox(height: 20),
-            FilledButton(
+            PlatformButton(
+              primary: true,
               onPressed: _saving ? null : _save,
               child: const Text('Сохранить'),
             ),

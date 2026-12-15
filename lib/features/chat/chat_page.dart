@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart' as ios;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/models.dart';
 import '../../core/theme/platform_button.dart';
+import '../../core/theme/platform_widgets.dart';
 import '../settings/generation_page.dart';
 import '../settings/settings_page.dart';
 import '../ssh_tunnel/ssh_tunnel.dart';
@@ -78,7 +80,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   Future<void> _settings() => Navigator.of(
     context,
-  ).push<void>(MaterialPageRoute(builder: (_) => const SettingsPage()));
+  ).push<void>(platformRoute((_) => const SettingsPage()));
 
   Future<void> _newChat() async {
     _clearComposer();
@@ -107,10 +109,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   Future<void> _chooseModel(ChatController state) async {
-    final selected = await showModalBottomSheet<String>(
+    final selected = await showPlatformSheet<String>(
       context: context,
       isScrollControlled: true,
-      useSafeArea: true,
       builder: (context) => _ModelPicker(state.models, state.model),
     );
     if (!mounted || selected == null) return;
@@ -129,27 +130,31 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   Future<void> _choosePhoto(ChatController state) async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      useSafeArea: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('Снять фото'),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
+    final source = usesCupertino
+        ? await showIosChoices(context, const {
+            ImageSource.camera: 'Снять фото',
+            ImageSource.gallery: 'Выбрать из галереи',
+          })
+        : await showPlatformSheet<ImageSource>(
+            context: context,
+            builder: (context) => SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.photo_camera_outlined),
+                    title: const Text('Снять фото'),
+                    onTap: () => Navigator.pop(context, ImageSource.camera),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.photo_library_outlined),
+                    title: const Text('Выбрать из галереи'),
+                    onTap: () => Navigator.pop(context, ImageSource.gallery),
+                  ),
+                ],
+              ),
             ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Выбрать из галереи'),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    );
+          );
     if (!mounted || source == null || _picking) return;
     setState(() => _picking = true);
     try {
@@ -227,7 +232,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   Future<void> _edit(ChatController state, int index) async {
     final selected = state.messages[index];
-    final edited = await showDialog<String>(
+    final edited = await showPlatformDialog<String>(
       context: context,
       builder: (context) =>
           _EditMessageDialog(selected.text, selected.photo != null),
@@ -257,37 +262,134 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final VoidCallback? chooseModel = !state.busy && state.models.isNotEmpty
         ? () => _chooseModel(state)
         : null;
-    return Scaffold(
-      drawer: ChatDrawer(
-        onNew: _newChat,
-        onOpen: _openChat,
-        onSettings: () => unawaited(_settings()),
-      ),
-      appBar: AppBar(
-        automaticallyImplyLeading: !Platform.isIOS,
-        leading: Platform.isIOS
-            ? Builder(
-                builder: (context) => Center(
-                  child: IosControl(
-                    symbol: 'sidebar.left',
-                    label: 'История чатов',
-                    onPressed: () => Scaffold.of(context).openDrawer(),
+    void openHistory() {
+      Navigator.of(context).push<void>(
+        platformRoute(
+          (_) => ChatDrawer(
+            onNew: _newChat,
+            onOpen: _openChat,
+            onSettings: () => unawaited(_settings()),
+          ),
+        ),
+      );
+    }
+
+    final settings = PlatformIconButton(
+      iosIcon: ios.CupertinoIcons.slider_horizontal_3,
+      tooltip: 'Настройки чата',
+      onPressed: state.loading || state.busy || state.startupError != null
+          ? null
+          : () => Navigator.of(context).push<void>(
+              platformRoute((_) => const GenerationPage(forChat: true)),
+            ),
+      icon: const Icon(Icons.tune),
+    );
+    final newChat = PlatformIconButton(
+      symbol: 'square.and.pencil',
+      iosIcon: ios.CupertinoIcons.square_pencil,
+      glass: true,
+      tooltip: 'Новый чат',
+      onPressed: state.loading || state.busy ? null : _newChat,
+      icon: const Icon(Icons.edit_square),
+    );
+
+    final body = SafeArea(
+      top: false,
+      child: Column(
+        children: [
+          if (state.loadingModels)
+            usesCupertino
+                ? const PlatformSpinner(small: true)
+                : const LinearProgressIndicator(minHeight: 2),
+          if (state.connectionError case final error?)
+            _StatusBar(
+              message: error,
+              action: 'Повторить',
+              onPressed: state.busy ? null : state.refreshModels,
+            ),
+          if (state.replyError case final error?) _StatusBar(message: error),
+          Expanded(
+            child: state.loading
+                ? const Center(child: PlatformSpinner())
+                : state.messages.isEmpty
+                ? _empty(state)
+                : Stack(
+                    children: [
+                      NotificationListener<UserScrollNotification>(
+                        onNotification: _onUserScroll,
+                        child: ListView.builder(
+                          controller: _scroll,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+                          itemCount: state.messages.length,
+                          itemBuilder: (context, index) {
+                            final message = state.messages[index];
+                            final last = index == state.messages.length - 1;
+                            return Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 760,
+                                ),
+                                child: ChatMessageView(
+                                  key: ValueKey(message.id),
+                                  message: message,
+                                  streaming: state.generating && last,
+                                  onEdit:
+                                      ready && message.role == MessageRole.user
+                                      ? () => _edit(state, index)
+                                      : null,
+                                  onRegenerate:
+                                      ready &&
+                                          last &&
+                                          message.role == MessageRole.assistant
+                                      ? () {
+                                          _jumpToLatest();
+                                          unawaited(state.regenerate());
+                                        }
+                                      : null,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      if (!_follow)
+                        Positioned(
+                          bottom: 4,
+                          right: 12,
+                          child: PlatformIconButton(
+                            tonal: true,
+                            iosIcon: ios.CupertinoIcons.arrow_down_circle_fill,
+                            tooltip: 'К последнему сообщению',
+                            icon: const Icon(Icons.arrow_downward),
+                            onPressed: _jumpToLatest,
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-              )
-            : null,
-        title: Platform.isIOS && state.models.isNotEmpty
-            ? IosControl(
-                symbol: 'chevron.down',
-                label: 'Модель: $modelTitle',
-                title: modelTitle,
+          ),
+          if (!state.loading && state.startupError == null)
+            _buildComposer(state, ready),
+        ],
+      ),
+    );
+
+    if (usesCupertino) {
+      return PlatformPage(
+        leading: PlatformIconButton(
+          symbol: 'sidebar.left',
+          iosIcon: ios.CupertinoIcons.sidebar_left,
+          glass: true,
+          tooltip: 'История чатов',
+          onPressed: openHistory,
+          icon: const Icon(Icons.menu),
+        ),
+        title: state.models.isEmpty
+            ? Text(modelTitle, maxLines: 1, overflow: TextOverflow.ellipsis)
+            : ios.CupertinoButton(
+                padding: EdgeInsets.zero,
                 onPressed: chooseModel,
-              )
-            : TextButton(
-                onPressed: chooseModel,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -296,119 +398,60 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         modelTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
                       ),
                     ),
-                    if (state.models.isNotEmpty)
-                      const Icon(Icons.expand_more, size: 19),
+                    const SizedBox(width: 4),
+                    const Icon(ios.CupertinoIcons.chevron_down, size: 12),
                   ],
                 ),
               ),
         actions: [
           if (tunnel) _TunnelButton(state: state),
-          PlatformIconButton(
-            symbol: 'slider.horizontal.3',
-            tooltip: 'Настройки чата',
-            onPressed: state.loading || state.busy || state.startupError != null
-                ? null
-                : () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => const GenerationPage(forChat: true),
-                    ),
+          settings,
+          newChat,
+        ],
+        body: body,
+      );
+    }
+    return Scaffold(
+      drawer: ChatDrawer(
+        onNew: _newChat,
+        onOpen: _openChat,
+        onSettings: () => unawaited(_settings()),
+      ),
+      appBar: AppBar(
+        title: TextButton(
+          onPressed: chooseModel,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  modelTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
-            icon: const Icon(Icons.tune),
+                ),
+              ),
+              if (state.models.isNotEmpty)
+                const Icon(Icons.expand_more, size: 19),
+            ],
           ),
-          PlatformIconButton(
-            symbol: 'square.and.pencil',
-            tooltip: 'Новый чат',
-            onPressed: state.loading || state.busy ? null : _newChat,
-            icon: const Icon(Icons.edit_square),
-          ),
+        ),
+        actions: [
+          if (tunnel) _TunnelButton(state: state),
+          settings,
+          newChat,
           const SizedBox(width: 4),
         ],
       ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            if (state.loadingModels)
-              const LinearProgressIndicator(minHeight: 2),
-            if (state.connectionError case final error?)
-              _StatusBar(
-                message: error,
-                action: 'Повторить',
-                onPressed: state.busy ? null : state.refreshModels,
-              ),
-            if (state.replyError case final error?) _StatusBar(message: error),
-            Expanded(
-              child: state.loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : state.messages.isEmpty
-                  ? _empty(state)
-                  : Stack(
-                      children: [
-                        NotificationListener<UserScrollNotification>(
-                          onNotification: _onUserScroll,
-                          child: ListView.builder(
-                            controller: _scroll,
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
-                            itemCount: state.messages.length,
-                            itemBuilder: (context, index) {
-                              final message = state.messages[index];
-                              final last = index == state.messages.length - 1;
-                              return Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 760,
-                                  ),
-                                  child: ChatMessageView(
-                                    key: ValueKey(message.id),
-                                    message: message,
-                                    streaming: state.generating && last,
-                                    onEdit:
-                                        ready &&
-                                            message.role == MessageRole.user
-                                        ? () => _edit(state, index)
-                                        : null,
-                                    onRegenerate:
-                                        ready &&
-                                            last &&
-                                            message.role ==
-                                                MessageRole.assistant
-                                        ? () {
-                                            _jumpToLatest();
-                                            unawaited(state.regenerate());
-                                          }
-                                        : null,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        if (!_follow)
-                          Positioned(
-                            bottom: 4,
-                            right: 12,
-                            child: IconButton.filledTonal(
-                              tooltip: 'К последнему сообщению',
-                              icon: const Icon(Icons.arrow_downward),
-                              onPressed: _jumpToLatest,
-                            ),
-                          ),
-                      ],
-                    ),
-            ),
-            if (!state.loading && state.startupError == null)
-              _buildComposer(state, ready),
-          ],
-        ),
-      ),
+      body: body,
     );
   }
 
@@ -429,7 +472,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.chat_bubble_outline,
+              usesCupertino
+                  ? ios.CupertinoIcons.chat_bubble
+                  : Icons.chat_bubble_outline,
               color: Theme.of(context).colorScheme.primary,
               size: 36,
             ),
@@ -449,14 +494,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               ),
               const SizedBox(height: 16),
               if (!state.loadingModels)
-                FilledButton.tonalIcon(
+                PlatformButton(
+                  primary: true,
                   onPressed: state.busy
                       ? null
                       : (hasProfile ? state.refreshModels : _settings),
                   icon: Icon(
                     hasProfile ? Icons.refresh : Icons.settings_outlined,
                   ),
-                  label: Text(
+                  child: Text(
                     hasProfile ? 'Обновить модели' : 'Настроить подключение',
                   ),
                 ),
@@ -502,7 +548,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           ),
                         ),
                         PlatformIconButton(
-                          symbol: 'xmark',
+                          iosIcon: ios.CupertinoIcons.xmark,
                           tooltip: 'Убрать фото',
                           icon: const Icon(Icons.close),
                           onPressed: () => setState(() => _photo = null),
@@ -517,7 +563,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       Padding(
                         padding: const EdgeInsets.only(left: 4, bottom: 2),
                         child: PlatformIconButton(
-                          symbol: 'photo.badge.plus',
+                          iosIcon: ios.CupertinoIcons.plus,
                           tooltip: photo != null
                               ? 'Заменить фото'
                               : 'Прикрепить фото',
@@ -528,7 +574,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         ),
                       ),
                     Expanded(
-                      child: TextField(
+                      child: PlatformField(
                         controller: _composer,
                         minLines: 1,
                         maxLines: 5,
@@ -551,7 +597,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       child: ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _composer,
                         builder: (context, input, _) => PlatformIconButton(
-                          symbol: state.generating ? 'stop.fill' : 'arrow.up',
+                          iosIcon: state.generating
+                              ? ios.CupertinoIcons.stop_fill
+                              : ios.CupertinoIcons.arrow_up,
                           prominent: true,
                           tooltip: state.generating
                               ? 'Остановить генерацию'
@@ -598,10 +646,10 @@ class _TunnelButton extends StatelessWidget {
     };
     final colors = Theme.of(context).colorScheme;
     return PlatformIconButton(
-      symbol: switch (state.tunnelStatus) {
-        TunnelStatus.connected => 'key.fill',
-        TunnelStatus.error => 'exclamationmark.triangle',
-        _ => 'key',
+      iosIcon: switch (state.tunnelStatus) {
+        TunnelStatus.connected => ios.CupertinoIcons.lock_shield_fill,
+        TunnelStatus.error => ios.CupertinoIcons.exclamationmark_triangle,
+        _ => ios.CupertinoIcons.lock_shield,
       },
       tooltip: label,
       onPressed: state.loadingModels || state.busy ? null : state.refreshModels,
@@ -642,7 +690,7 @@ class _StatusBar extends StatelessWidget {
             ),
           ),
           if (action case final label?)
-            TextButton(onPressed: onPressed, child: Text(label)),
+            PlatformButton(onPressed: onPressed, child: Text(label)),
         ],
       ),
     ),
@@ -675,12 +723,9 @@ class _ModelPickerState extends State<_ModelPicker> {
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
-              child: TextField(
+              child: PlatformSearchField(
                 onChanged: (value) => setState(() => _query = value),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Найти модель',
-                ),
+                placeholder: 'Найти модель',
               ),
             ),
             Expanded(
@@ -690,10 +735,10 @@ class _ModelPickerState extends State<_ModelPicker> {
                       itemCount: filtered.length,
                       itemBuilder: (context, index) {
                         final model = filtered[index];
-                        return ListTile(
+                        return PlatformRow(
                           title: Text(model),
                           selected: model == widget.selected,
-                          trailing: model == widget.selected
+                          trailing: !usesCupertino && model == widget.selected
                               ? const Icon(Icons.check)
                               : null,
                           onTap: () => Navigator.pop(context, model),
@@ -728,12 +773,12 @@ class _EditMessageDialogState extends State<_EditMessageDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => PlatformDialog(
     title: const Text('Редактировать сообщение'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        TextField(
+        PlatformField(
           controller: _input,
           autofocus: true,
           minLines: 2,
@@ -744,11 +789,12 @@ class _EditMessageDialogState extends State<_EditMessageDialog> {
       ],
     ),
     actions: [
-      TextButton(
+      PlatformDialogAction(
         onPressed: () => Navigator.pop(context),
         child: const Text('Отмена'),
       ),
-      FilledButton(
+      PlatformDialogAction(
+        primary: true,
         onPressed: () {
           final text = _input.text.trim();
           if (text.isNotEmpty || widget.hasPhoto) Navigator.pop(context, text);

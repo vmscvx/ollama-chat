@@ -1,33 +1,71 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart' as ios;
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'platform_widgets.dart';
 
 class PlatformIconButton extends StatelessWidget {
   const PlatformIconButton({
     super.key,
     required this.icon,
-    required this.symbol,
+    this.symbol,
+    this.iosIcon,
     required this.tooltip,
     required this.onPressed,
     this.prominent = false,
+    this.glass = false,
+    this.tonal = false,
   });
 
   final Widget icon;
-  final String symbol;
+  final String? symbol;
+  final IconData? iosIcon;
   final String tooltip;
   final VoidCallback? onPressed;
   final bool prominent;
+  final bool glass;
+  final bool tonal;
 
   @override
   Widget build(BuildContext context) {
-    if (Platform.isIOS) {
-      return IosControl(
-        symbol: symbol,
+    if (usesCupertino) {
+      if (glass && Platform.isIOS && symbol != null) {
+        return IosControl(
+          symbol: symbol!,
+          label: tooltip,
+          onPressed: onPressed,
+        );
+      }
+      final content = Semantics(
         label: tooltip,
-        prominent: prominent,
+        child: iosIcon == null ? icon : Icon(iosIcon, size: 20),
+      );
+      return prominent
+          ? ios.CupertinoButton.filled(
+              padding: EdgeInsets.zero,
+              borderRadius: BorderRadius.circular(22),
+              onPressed: onPressed,
+              child: SizedBox.square(
+                dimension: 44,
+                child: Center(child: content),
+              ),
+            )
+          : ios.CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: onPressed,
+              child: SizedBox.square(
+                dimension: 44,
+                child: Center(child: content),
+              ),
+            );
+    }
+    if (tonal) {
+      return IconButton.filledTonal(
+        icon: icon,
+        tooltip: tooltip,
         onPressed: onPressed,
       );
     }

@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' as ios;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import '../../core/theme/platform_widgets.dart';
 import '../../core/security/secret_store.dart';
 import '../chat/chat_controller.dart';
 import '../ssh_tunnel/ssh_tunnel.dart';
@@ -79,8 +81,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           : await state.secrets.credentials(profile.id);
       if (!mounted) return;
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => _ProfilePage(
+        platformRoute(
+          (_) => _ProfilePage(
             state: state,
             profile: profile,
             credentials: credentials,
@@ -96,17 +98,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ChatController state,
     OllamaProfile profile,
   ) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showPlatformDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => PlatformDialog(
         title: const Text('Удалить подключение?'),
         content: Text(profile.name),
         actions: [
-          TextButton(
+          PlatformDialogAction(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Отмена'),
           ),
-          FilledButton(
+          PlatformDialogAction(
+            primary: true,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Удалить'),
           ),
@@ -119,150 +122,205 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(chatProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Настройки')),
+    const themes = {
+      ThemeMode.dark: 'Тёмная',
+      ThemeMode.light: 'Светлая',
+      ThemeMode.system: 'Системная',
+    };
+    Future<void> changeTheme(ThemeMode? value) async {
+      if (value == null || !mounted) return;
+      try {
+        await state.setTheme(value);
+      } on Object catch (error) {
+        _report(error);
+      }
+    }
+
+    return PlatformPage(
+      title: const Text('Настройки'),
+      grouped: true,
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
-            _section('Подключения Ollama'),
-            for (final profile in state.profiles)
-              ListTile(
-                leading: Icon(
-                  profile.mode == ConnectionMode.ssh
-                      ? Icons.vpn_key_outlined
-                      : Icons.dns_outlined,
-                ),
-                selected: state.profile?.id == profile.id,
-                title: Text(profile.name),
-                subtitle: Text(
-                  profile.mode == ConnectionMode.ssh
-                      ? 'SSH · ${profile.username}@${profile.host}:${profile.port}'
-                      : profile.url,
-                ),
-                onTap: state.busy || state.profile?.id == profile.id
-                    ? null
-                    : () async {
-                        try {
-                          await state.activateProfile(profile);
-                        } on Object catch (error) {
-                          _report(error);
+            ..._section('Подключения Ollama', [
+              for (final profile in state.profiles)
+                PlatformRow(
+                  leading: Icon(
+                    profile.mode == ConnectionMode.ssh
+                        ? (usesCupertino
+                              ? ios.CupertinoIcons.lock
+                              : Icons.vpn_key_outlined)
+                        : (usesCupertino
+                              ? ios.CupertinoIcons.desktopcomputer
+                              : Icons.dns_outlined),
+                  ),
+                  selected: state.profile?.id == profile.id,
+                  title: Text(profile.name),
+                  subtitle: Text(
+                    profile.mode == ConnectionMode.ssh
+                        ? 'SSH · ${profile.username}@${profile.host}:${profile.port}'
+                        : profile.url,
+                  ),
+                  onTap: state.busy || state.profile?.id == profile.id
+                      ? null
+                      : () async {
+                          try {
+                            await state.activateProfile(profile);
+                          } on Object catch (error) {
+                            _report(error);
+                          }
+                        },
+                  trailing: PlatformActionMenu(
+                    enabled: !state.busy,
+                    tooltip: 'Действия с подключением',
+                    onSelected: (action) async {
+                      try {
+                        if (action == 'edit') {
+                          await _editProfile(state, profile);
+                        } else {
+                          await _removeProfile(state, profile);
                         }
-                      },
-                trailing: PopupMenuButton<String>(
-                  enabled: !state.busy,
-                  tooltip: 'Действия с подключением',
-                  onSelected: (action) async {
-                    try {
-                      if (action == 'edit') {
-                        await _editProfile(state, profile);
-                      } else {
-                        await _removeProfile(state, profile);
+                      } on Object catch (error) {
+                        _report(error);
                       }
-                    } on Object catch (error) {
-                      _report(error);
-                    }
-                  },
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(value: 'edit', child: Text('Изменить')),
-                    PopupMenuItem(value: 'delete', child: Text('Удалить')),
-                  ],
+                    },
+                    options: const {'edit': 'Изменить', 'delete': 'Удалить'},
+                  ),
+                ),
+              PlatformRow(
+                leading: Icon(
+                  usesCupertino ? ios.CupertinoIcons.plus : Icons.add,
+                ),
+                title: const Text('Добавить подключение'),
+                onTap: state.busy ? null : () => _editProfile(state),
+              ),
+              if (state.profile != null)
+                PlatformRow(
+                  leading: Icon(
+                    usesCupertino
+                        ? ios.CupertinoIcons.arrow_clockwise
+                        : Icons.sync,
+                  ),
+                  title: const Text('Проверить подключение'),
+                  subtitle: Text(
+                    state.connectionError ??
+                        (state.loadingModels
+                            ? 'Подключение…'
+                            : 'Моделей: ${state.models.length}'),
+                  ),
+                  onTap: state.busy || state.loadingModels
+                      ? null
+                      : state.refreshModels,
+                ),
+            ]),
+            if (!usesCupertino) const Divider(),
+            ..._section('Чат', [
+              PlatformRow(
+                leading: Icon(
+                  usesCupertino
+                      ? ios.CupertinoIcons.slider_horizontal_3
+                      : Icons.tune,
+                ),
+                title: const Text('Параметры генерации'),
+                onTap: () => Navigator.of(context).push<void>(
+                  platformRoute((_) => const GenerationPage(forChat: false)),
                 ),
               ),
-            ListTile(
-              leading: const Icon(Icons.add),
-              title: const Text('Добавить подключение'),
-              onTap: state.busy ? null : () => _editProfile(state),
-            ),
-            if (state.profile != null)
-              ListTile(
-                leading: const Icon(Icons.sync),
-                title: const Text('Проверить подключение'),
-                subtitle: Text(
-                  state.connectionError ??
-                      (state.loadingModels
-                          ? 'Подключение…'
-                          : 'Моделей: ${state.models.length}'),
+              PlatformRow(
+                leading: Icon(
+                  usesCupertino
+                      ? ios.CupertinoIcons.bookmark
+                      : Icons.bookmarks_outlined,
                 ),
-                onTap: state.busy || state.loadingModels
-                    ? null
-                    : state.refreshModels,
+                title: const Text('Библиотека промптов'),
+                onTap: () => Navigator.of(
+                  context,
+                ).push<void>(platformRoute((_) => const PresetsPage())),
               ),
-            const Divider(),
-            _section('Чат'),
-            ListTile(
-              leading: const Icon(Icons.tune),
-              title: const Text('Параметры генерации'),
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const GenerationPage(forChat: false),
+              PlatformRow(
+                leading: Icon(
+                  usesCupertino
+                      ? ios.CupertinoIcons.paintbrush
+                      : Icons.palette_outlined,
                 ),
+                title: const Text('Тема'),
+                onTap: usesCupertino
+                    ? () async =>
+                          changeTheme(await showIosChoices(context, themes))
+                    : null,
+                trailing: usesCupertino
+                    ? Text(
+                        themes[state.theme]!,
+                        style: TextStyle(
+                          color: ios.CupertinoColors.secondaryLabel.resolveFrom(
+                            context,
+                          ),
+                        ),
+                      )
+                    : DropdownButton<ThemeMode>(
+                        value: state.theme,
+                        onChanged: changeTheme,
+                        items: [
+                          for (final entry in themes.entries)
+                            DropdownMenuItem(
+                              value: entry.key,
+                              child: Text(entry.value),
+                            ),
+                        ],
+                      ),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.bookmarks_outlined),
-              title: const Text('Библиотека промптов'),
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(builder: (_) => const PresetsPage()),
+            ]),
+            if (!usesCupertino) const Divider(),
+            ..._section('Локальные данные', [
+              PlatformRow(
+                leading: Icon(
+                  usesCupertino
+                      ? ios.CupertinoIcons.square_arrow_up
+                      : Icons.file_upload_outlined,
+                ),
+                title: const Text('Экспорт истории и пресетов'),
+                onTap: _backupBusy ? null : () => _export(state),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.palette_outlined),
-              title: const Text('Тема'),
-              trailing: DropdownButton<ThemeMode>(
-                value: state.theme,
-                onChanged: (value) async {
-                  if (value == null) return;
-                  try {
-                    await state.setTheme(value);
-                  } on Object catch (error) {
-                    _report(error);
-                  }
-                },
-                items: const [
-                  DropdownMenuItem(
-                    value: ThemeMode.dark,
-                    child: Text('Тёмная'),
-                  ),
-                  DropdownMenuItem(
-                    value: ThemeMode.light,
-                    child: Text('Светлая'),
-                  ),
-                  DropdownMenuItem(
-                    value: ThemeMode.system,
-                    child: Text('Системная'),
-                  ),
-                ],
+              PlatformRow(
+                leading: Icon(
+                  usesCupertino
+                      ? ios.CupertinoIcons.square_arrow_down
+                      : Icons.file_download_outlined,
+                ),
+                title: const Text('Импорт из JSON'),
+                onTap: _backupBusy ? null : () => _import(state),
               ),
-            ),
-            const Divider(),
-            _section('Локальные данные'),
-            ListTile(
-              leading: const Icon(Icons.file_upload_outlined),
-              title: const Text('Экспорт истории и пресетов'),
-              onTap: _backupBusy ? null : () => _export(state),
-            ),
-            ListTile(
-              leading: const Icon(Icons.file_download_outlined),
-              title: const Text('Импорт из JSON'),
-              onTap: _backupBusy ? null : () => _import(state),
-            ),
-            if (_backupBusy) const LinearProgressIndicator(),
+            ]),
+            if (_backupBusy)
+              usesCupertino
+                  ? const PlatformSpinner(small: true)
+                  : const LinearProgressIndicator(),
           ],
         ),
       ),
     );
   }
 
-  Widget _section(String text) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-        color: Theme.of(context).colorScheme.primary,
-      ),
-    ),
-  );
+  List<Widget> _section(String text, List<Widget> rows) => usesCupertino
+      ? [
+          ios.CupertinoListSection.insetGrouped(
+            header: Text(text),
+            children: rows,
+          ),
+        ]
+      : [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+          ...rows,
+        ];
 }
 
 class _ProfilePage extends StatefulWidget {
@@ -395,19 +453,20 @@ class _ProfilePageState extends State<_ProfilePage> {
   Future<void> _forgetHost() async {
     final profile = widget.profile;
     if (profile == null) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showPlatformDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => PlatformDialog(
         title: const Text('Забыть отпечаток SSH-сервера?'),
         content: const Text(
           'При следующем подключении нужно будет сверить отпечаток заново.',
         ),
         actions: [
-          TextButton(
+          PlatformDialogAction(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Отмена'),
           ),
-          FilledButton(
+          PlatformDialogAction(
+            primary: true,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Забыть'),
           ),
@@ -456,11 +515,10 @@ class _ProfilePageState extends State<_ProfilePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(
-        widget.profile == null ? 'Новое подключение' : 'Подключение Ollama',
-      ),
+  Widget build(BuildContext context) => PlatformPage(
+    grouped: true,
+    title: Text(
+      widget.profile == null ? 'Новое подключение' : 'Подключение Ollama',
     ),
     body: SafeArea(
       child: Form(
@@ -469,24 +527,39 @@ class _ProfilePageState extends State<_ProfilePage> {
           padding: const EdgeInsets.all(16),
           children: [
             _field(_name, 'Название', validator: _required),
-            SegmentedButton<ConnectionMode>(
-              segments: const [
-                ButtonSegment(
-                  value: ConnectionMode.direct,
-                  label: Text('Напрямую'),
-                  icon: Icon(Icons.dns_outlined),
-                ),
-                ButtonSegment(
-                  value: ConnectionMode.ssh,
-                  label: Text('Через SSH'),
-                  icon: Icon(Icons.vpn_key_outlined),
-                ),
-              ],
-              selected: {_mode},
-              onSelectionChanged: _saving
-                  ? null
-                  : (selection) => setState(() => _mode = selection.single),
-            ),
+            if (usesCupertino)
+              ios.CupertinoSlidingSegmentedControl<ConnectionMode>(
+                groupValue: _mode,
+                onValueChanged: (value) {
+                  if (!_saving && value != null) setState(() => _mode = value);
+                },
+                disabledChildren: _saving
+                    ? ConnectionMode.values.toSet()
+                    : const {},
+                children: const {
+                  ConnectionMode.direct: Text('Напрямую'),
+                  ConnectionMode.ssh: Text('Через SSH'),
+                },
+              )
+            else
+              SegmentedButton<ConnectionMode>(
+                segments: const [
+                  ButtonSegment(
+                    value: ConnectionMode.direct,
+                    label: Text('Напрямую'),
+                    icon: Icon(Icons.dns_outlined),
+                  ),
+                  ButtonSegment(
+                    value: ConnectionMode.ssh,
+                    label: Text('Через SSH'),
+                    icon: Icon(Icons.vpn_key_outlined),
+                  ),
+                ],
+                selected: {_mode},
+                onSelectionChanged: _saving
+                    ? null
+                    : (selection) => setState(() => _mode = selection.single),
+              ),
             const SizedBox(height: 16),
             if (_mode == ConnectionMode.direct)
               _field(
@@ -509,25 +582,42 @@ class _ProfilePageState extends State<_ProfilePage> {
                 keyboard: TextInputType.number,
               ),
               _field(_username, 'Имя пользователя', validator: _required),
-              DropdownButtonFormField<SshAuth>(
-                initialValue: _auth,
-                decoration: const InputDecoration(labelText: 'Вход по SSH'),
-                items: const [
-                  DropdownMenuItem(
-                    value: SshAuth.key,
-                    child: Text('Приватный ключ'),
-                  ),
-                  DropdownMenuItem(
-                    value: SshAuth.password,
-                    child: Text('Пароль'),
-                  ),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (value) {
-                        if (value != null) setState(() => _auth = value);
-                      },
-              ),
+              if (usesCupertino)
+                PlatformRow(
+                  title: const Text('Вход по SSH'),
+                  trailing: Text(_auth == SshAuth.key ? 'Ключ' : 'Пароль'),
+                  onTap: _saving
+                      ? null
+                      : () async {
+                          final auth = await showIosChoices(context, const {
+                            SshAuth.key: 'Приватный ключ',
+                            SshAuth.password: 'Пароль',
+                          });
+                          if (mounted && auth != null) {
+                            setState(() => _auth = auth);
+                          }
+                        },
+                )
+              else
+                DropdownButtonFormField<SshAuth>(
+                  initialValue: _auth,
+                  decoration: const InputDecoration(labelText: 'Вход по SSH'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: SshAuth.key,
+                      child: Text('Приватный ключ'),
+                    ),
+                    DropdownMenuItem(
+                      value: SshAuth.password,
+                      child: Text('Пароль'),
+                    ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (value) {
+                          if (value != null) setState(() => _auth = value);
+                        },
+                ),
               const SizedBox(height: 12),
               if (_auth == SshAuth.key) ...[
                 _field(
@@ -540,12 +630,13 @@ class _ProfilePageState extends State<_ProfilePage> {
                 Wrap(
                   spacing: 8,
                   children: [
-                    OutlinedButton.icon(
+                    PlatformButton(
                       onPressed: _saving ? null : _importKey,
                       icon: const Icon(Icons.file_open_outlined),
-                      label: const Text('Выбрать файл'),
+                      outlined: true,
+                      child: const Text('Выбрать файл'),
                     ),
-                    TextButton(
+                    PlatformButton(
                       onPressed: _saving
                           ? null
                           : () => setState(() => _revealKey = !_revealKey),
@@ -581,7 +672,7 @@ class _ProfilePageState extends State<_ProfilePage> {
               if (widget.profile?.mode == ConnectionMode.ssh)
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: TextButton(
+                  child: PlatformButton(
                     onPressed: _saving ? null : _forgetHost,
                     child: const Text('Забыть отпечаток SSH-сервера'),
                   ),
@@ -595,7 +686,8 @@ class _ProfilePageState extends State<_ProfilePage> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            FilledButton(
+            PlatformButton(
+              primary: true,
               onPressed: _saving ? null : _save,
               child: Text(_saving ? 'Сохраняем…' : 'Сохранить'),
             ),
@@ -614,7 +706,7 @@ class _ProfilePageState extends State<_ProfilePage> {
     int lines = 1,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
-    child: TextFormField(
+    child: PlatformField(
       controller: controller,
       enabled: !_saving,
       validator: validator,

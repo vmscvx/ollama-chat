@@ -1,0 +1,122 @@
+import 'package:cupertino_ui/cupertino_ui.dart' as ios;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ollama_chat/core/database/chat_database.dart';
+import 'package:ollama_chat/core/models.dart';
+import 'package:ollama_chat/core/theme/platform_button.dart';
+import 'package:ollama_chat/features/chat/chat_controller.dart';
+import 'package:ollama_chat/features/ssh_tunnel/ssh_tunnel.dart';
+import 'package:ollama_chat/main.dart';
+
+void main() {
+  testWidgets('Android keeps the Material app bar and chat drawer', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [chatProvider.overrideWith((ref) => _TestChatController())],
+        child: const OllamaChatApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(ios.CupertinoNavigationBar), findsNothing);
+    await tester.tap(find.byType(DrawerButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
+  testWidgets(
+    'iPhone uses Cupertino in chat, history and connection settings',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 812));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatProvider.overrideWith((ref) => _TestChatController()),
+          ],
+          child: const OllamaChatApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ios.CupertinoNavigationBar), findsOneWidget);
+      expect(find.byType(ios.CupertinoTextField), findsOneWidget);
+      expect(find.byType(AppBar), findsNothing);
+
+      await tester.tap(find.text('llava:latest'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ios.CupertinoSearchTextField), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is PlatformIconButton && widget.tooltip == 'История чатов',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ios.CupertinoSearchTextField), findsOneWidget);
+      expect(find.byType(Drawer), findsNothing);
+
+      await tester.tap(find.text('Настройки'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ios.CupertinoListSection), findsNWidgets(3));
+      expect(find.byType(DropdownButton<ThemeMode>), findsNothing);
+      await tester.tap(find.text('Добавить подключение'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(ios.CupertinoSlidingSegmentedControl<ConnectionMode>),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byType(ios.CupertinoTextField).last,
+        'не адрес',
+      );
+      await tester.tap(find.text('Сохранить'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Введите адрес'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+}
+
+class _TestChatController extends ChatController {
+  final _database = _TestDatabase();
+
+  @override
+  ChatDatabase get database => _database;
+
+  @override
+  Future<void> initialise(HostTrustPrompt confirmHost) async {
+    const server = OllamaProfile(
+      id: 'local',
+      name: 'Ollama',
+      mode: ConnectionMode.ssh,
+      host: 'example.test',
+      username: 'ollama',
+    );
+    profile = server;
+    profiles = [server];
+    models = ['llava:latest', 'qwen:latest'];
+    chat = ChatSummary(
+      id: 'chat',
+      title: 'Тестовый чат',
+      updatedAt: DateTime(2026),
+      model: models.first,
+    );
+    loading = false;
+    notifyListeners();
+  }
+}
+
+class _TestDatabase extends ChatDatabase {
+  @override
+  Future<List<ChatSummary>> chats([String search = '']) async => [];
+}
