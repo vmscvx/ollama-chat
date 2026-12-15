@@ -283,6 +283,12 @@ class _ChatPageState extends ConsumerState<ChatPage>
         state.profile != null;
     final tunnel = state.profile?.mode == ConnectionMode.ssh;
     final modelTitle = state.model.isEmpty ? 'Ollama Chat' : state.model;
+    final lastMessage = state.messages.lastOrNull;
+    final contextUsage = lastMessage?.model == state.model
+        ? lastMessage?.contextUsage
+        : null;
+    final configuredWindow =
+        state.chat?.settings.context ?? state.defaults.context;
     final VoidCallback? chooseModel = !state.busy && state.models.isNotEmpty
         ? () => _chooseModel(state)
         : null;
@@ -396,6 +402,14 @@ class _ChatPageState extends ConsumerState<ChatPage>
               !state.loading &&
               state.startupError == null)
             _AgentControls(state: state),
+          if (!state.loading &&
+              state.startupError == null &&
+              state.model.isNotEmpty &&
+              (contextUsage != null || configuredWindow != null))
+            _ContextCounter(
+              usage: contextUsage,
+              configuredWindow: configuredWindow,
+            ),
           if (!state.loading && state.startupError == null)
             usesCupertino
                 ? _buildIosComposer(state, ready)
@@ -791,6 +805,56 @@ class _ChatPageState extends ConsumerState<ChatPage>
       ),
     );
   }
+}
+
+class _ContextCounter extends StatelessWidget {
+  const _ContextCounter({required this.usage, required this.configuredWindow});
+
+  final ContextUsage? usage;
+  final int? configuredWindow;
+
+  @override
+  Widget build(BuildContext context) {
+    final previous = usage;
+    final window = previous == null ? configuredWindow : previous.window;
+    final label =
+        'Контекст ${_tokens(previous?.totalTokens)} / ${_tokens(window)}';
+    final detail = [
+      if (previous != null)
+        'Пик за ответ. Вход: ${_tokens(previous.promptTokens)}. Выход: ${_tokens(previous.outputTokens)}.',
+      if (window == null)
+        'Размер окна неизвестен.'
+      else if (previous?.windowReported == true)
+        'Размер окна по данным Ollama.'
+      else
+        'Размер окна из настроек.',
+    ].join(' ');
+    final theme = Theme.of(context);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 800),
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 3),
+            child: Tooltip(
+              message: detail,
+              child: Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static final _group = RegExp(r'\B(?=(\d{3})+(?!\d))');
+  String _tokens(int? value) =>
+      value?.toString().replaceAll(_group, '\u202f') ?? '—';
 }
 
 class _AgentControls extends StatelessWidget {

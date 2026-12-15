@@ -41,9 +41,11 @@ class OllamaService {
   }
 
   Future<Set<String>> capabilities(Uri base, String model) async {
-    final json = await _jsonRequest('POST', _endpoint(base, 'show'), {
-      'model': model,
-    });
+    final json = await _jsonRequest(
+      'POST',
+      _endpoint(base, 'show'),
+      body: {'model': model},
+    );
     return (json['capabilities'] as List<Object?>? ?? const [])
         .whereType<String>()
         .toSet();
@@ -51,6 +53,32 @@ class OllamaService {
 
   Future<bool> hasVision(Uri base, String model) async =>
       (await capabilities(base, model)).contains('vision');
+
+  Future<int?> runningContext(Uri base, String model) async {
+    try {
+      final result = await _jsonRequest(
+        'GET',
+        _endpoint(base, 'ps'),
+        timeout: const Duration(seconds: 2),
+      );
+      if (result['models'] case final List<Object?> models) {
+        final name = model.toLowerCase();
+        for (final entry in models.whereType<Json>()) {
+          if ([
+            entry['name'],
+            entry['model'],
+          ].whereType<String>().any((value) => value.toLowerCase() == name)) {
+            if (entry['context_length'] case final int length when length > 0) {
+              return length;
+            }
+          }
+        }
+      }
+    } on Object {
+      // Older servers and disconnected tunnels may lack this optional metadata.
+    }
+    return null;
+  }
 
   Stream<ChatDelta> chat({
     required Uri base,
@@ -150,16 +178,21 @@ class OllamaService {
     }
   }
 
-  Future<Json> _jsonRequest(String method, Uri uri, [Json? json]) async {
+  Future<Json> _jsonRequest(
+    String method,
+    Uri uri, {
+    Json? body,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     final abort = Completer<void>();
     final request = http.AbortableRequest(
       method,
       uri,
       abortTrigger: abort.future,
     )..followRedirects = false;
-    if (json != null) {
+    if (body != null) {
       request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(json);
+      request.body = jsonEncode(body);
     }
     try {
       return await (() async {
@@ -168,7 +201,7 @@ class OllamaService {
           throw OllamaException(await _responseError(response));
         }
         return decodeObject(jsonDecode(await response.stream.bytesToString()));
-      })().timeout(const Duration(seconds: 15));
+      })().timeout(timeout);
     } on TimeoutException {
       abort.complete();
       rethrow;

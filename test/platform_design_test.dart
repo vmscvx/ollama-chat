@@ -121,6 +121,44 @@ void main() {
     expect(tester.getBottomLeft(send).dy, lessThanOrEqualTo(303));
     expect(tester.takeException(), isNull);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+  testWidgets(
+    'чат показывает токены и окно последнего ответа',
+    (tester) async {
+      const usage = ContextUsage(
+        promptTokens: 7000,
+        outputTokens: 420,
+        window: 32768,
+        windowReported: true,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatProvider.overrideWith(
+              (ref) => _TestChatController(
+                initialMessages: [
+                  ChatMessage(
+                    id: 'reply',
+                    role: MessageRole.assistant,
+                    model: 'llava:latest',
+                    text: 'Привет',
+                    contextUsage: ContextUsage.fromJson(usage.toJson()),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          child: const OllamaChatApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Контекст 7\u202f420 / 32\u202f768'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 }
 
 Finder _button(String label) => find.byWidgetPredicate(
@@ -128,6 +166,9 @@ Finder _button(String label) => find.byWidgetPredicate(
 );
 
 class _TestChatController extends ChatController {
+  _TestChatController({this.initialMessages = const []});
+
+  final List<ChatMessage> initialMessages;
   final _database = _TestDatabase();
 
   @override
@@ -145,6 +186,7 @@ class _TestChatController extends ChatController {
     profile = server;
     profiles = [server];
     models = ['llava:latest', 'qwen:latest'];
+    messages = initialMessages;
     chat = ChatSummary(
       id: 'chat',
       title: 'Тестовый чат',

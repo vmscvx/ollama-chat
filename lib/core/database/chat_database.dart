@@ -23,7 +23,7 @@ class ChatDatabase {
 
   Future<Database> _open() async => openDatabase(
     path.join(await _databaseDirectory(), 'ollama_chat.db'),
-    version: 2,
+    version: 3,
     onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
     onUpgrade: (db, previous, _) async {
       if (previous < 2) {
@@ -33,6 +33,9 @@ class ChatDatabase {
         await db.execute(
           "ALTER TABLE messages ADD COLUMN agent_steps TEXT NOT NULL DEFAULT '[]'",
         );
+      }
+      if (previous < 3) {
+        await db.execute('ALTER TABLE messages ADD COLUMN context_usage TEXT');
       }
     },
     onCreate: (db, version) async {
@@ -49,6 +52,7 @@ class ChatDatabase {
           position INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
           thinking TEXT NOT NULL, model TEXT NOT NULL, photo BLOB,
           interrupted INTEGER NOT NULL, agent_steps TEXT NOT NULL DEFAULT '[]',
+          context_usage TEXT,
           UNIQUE(chat_id, position)
         )
       ''');
@@ -280,6 +284,8 @@ class ChatDatabase {
                         'agent_steps': [
                           for (final step in message.agentSteps) step.toJson(),
                         ],
+                      if (message.contextUsage case final usage?)
+                        'context_usage': usage.toJson(),
                       if (message.photo case final photo?)
                         'photo': base64Encode(photo.bytes),
                     },
@@ -327,6 +333,10 @@ class ChatDatabase {
             ...message,
             'photo': encoded == null ? null : base64Decode(encoded),
             'agent_steps': jsonEncode(message['agent_steps'] ?? const []),
+            'context_usage': switch (message['context_usage']) {
+              final Json usage => jsonEncode(usage),
+              _ => null,
+            },
           });
           await tx.insert('messages', _messageRow(chat.id, position, restored));
         }
@@ -397,6 +407,10 @@ class ChatDatabase {
     'agent_steps': jsonEncode([
       for (final step in message.agentSteps) step.toJson(),
     ]),
+    'context_usage': switch (message.contextUsage) {
+      final usage? => jsonEncode(usage.toJson()),
+      null => null,
+    },
   };
 
   ChatMessage _messageFromRow(Json row) => ChatMessage(
@@ -412,6 +426,9 @@ class ChatDatabase {
     interrupted: row['interrupted'] == 1,
     agentSteps: AgentStep.readList(
       jsonDecode(row['agent_steps'] as String? ?? '[]'),
+    ),
+    contextUsage: ContextUsage.fromJson(
+      jsonDecode(row['context_usage'] as String? ?? 'null'),
     ),
   );
 }

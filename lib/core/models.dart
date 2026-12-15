@@ -187,6 +187,52 @@ class PhotoAttachment extends Attachment {
   final Uint8List bytes;
 }
 
+class ContextUsage {
+  const ContextUsage({
+    required this.promptTokens,
+    required this.outputTokens,
+    this.window,
+    this.windowReported = false,
+  });
+
+  final int promptTokens;
+  final int outputTokens;
+  final int? window;
+  final bool windowReported;
+
+  int get totalTokens => promptTokens + outputTokens;
+
+  ContextUsage withReportedWindow(int size) => ContextUsage(
+    promptTokens: promptTokens,
+    outputTokens: outputTokens,
+    window: size,
+    windowReported: true,
+  );
+
+  static ContextUsage? fromJson(Object? json) {
+    if (json is! Json) return null;
+    final prompt = json['prompt'];
+    final output = json['output'];
+    final window = json['window'];
+    if (prompt is! int || prompt < 0 || output is! int || output < 0) {
+      return null;
+    }
+    return ContextUsage(
+      promptTokens: prompt,
+      outputTokens: output,
+      window: window is int && window > 0 ? window : null,
+      windowReported: json['windowReported'] == true,
+    );
+  }
+
+  Json toJson() => {
+    'prompt': promptTokens,
+    'output': outputTokens,
+    'window': ?window,
+    if (windowReported) 'windowReported': true,
+  };
+}
+
 class ChatMessage {
   const ChatMessage({
     required this.id,
@@ -197,6 +243,7 @@ class ChatMessage {
     this.photo,
     this.interrupted = false,
     this.agentSteps = const [],
+    this.contextUsage,
   });
 
   final String id;
@@ -207,6 +254,7 @@ class ChatMessage {
   final PhotoAttachment? photo;
   final bool interrupted;
   final List<AgentStep> agentSteps;
+  final ContextUsage? contextUsage;
 }
 
 class PromptPreset {

@@ -462,6 +462,22 @@ class ChatController extends ChangeNotifier {
     final answer = StringBuffer();
     final thinking = StringBuffer();
     final steps = <AgentStep>[];
+    ContextUsage? usage;
+    Future<int?>? runningWindow;
+
+    void recordContext(OllamaTurnStats stats) {
+      final prompt = stats.promptTokens;
+      final output = stats.outputTokens;
+      if (prompt == null || output == null) return;
+      if (prompt + output <= (usage?.totalTokens ?? -1)) return;
+      usage = ContextUsage(
+        promptTokens: prompt,
+        outputTokens: output,
+        window: settings.context,
+      );
+      runningWindow ??= _ollama.runningContext(selected.endpoint, chosenModel);
+    }
+
     ChatMessage response({required bool interrupted}) => ChatMessage(
       id: responseId,
       role: MessageRole.assistant,
@@ -470,6 +486,7 @@ class ChatController extends ChangeNotifier {
       model: chosenModel,
       interrupted: interrupted,
       agentSteps: List.unmodifiable(steps),
+      contextUsage: usage,
     );
 
     var persisted = false;
@@ -524,6 +541,7 @@ class ChatController extends ChangeNotifier {
               },
               onStep: (step) async {
                 steps.add(step);
+                if (step.stats case final stats?) recordContext(stats);
                 messages = [...history, response(interrupted: false)];
                 _notify();
                 await database.updateResponse(
@@ -540,6 +558,7 @@ class ChatController extends ChangeNotifier {
               messages: history,
               includePhotos: includePhotos,
               abort: abort.future,
+              onDone: recordContext,
             );
       await for (final delta in stream) {
         if (delta.resetText) answer.clear();
@@ -569,6 +588,9 @@ class ChatController extends ChangeNotifier {
       if (!abort.isCompleted) replyError = errorMessage(error);
     } finally {
       if (persisted) {
+        if (await runningWindow case final window?) {
+          usage = usage?.withReportedWindow(window);
+        }
         final finalResponse = response(interrupted: !complete);
         messages = [...history, finalResponse];
         try {
