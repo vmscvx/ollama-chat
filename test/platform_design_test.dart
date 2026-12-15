@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart' as ios;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,11 @@ import 'package:ollama_chat/features/ssh_tunnel/ssh_tunnel.dart';
 import 'package:ollama_chat/main.dart';
 
 void main() {
+  const platforms = TargetPlatformVariant({
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+  });
+
   testWidgets('Android keeps the Material app bar and chat drawer', (
     tester,
   ) async {
@@ -87,40 +93,91 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
 
-  testWidgets('iPhone composer stays above the keyboard with larger text', (
+  testWidgets('composer stays above the keyboard when errors are visible', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(320, 568));
-    tester.view.devicePixelRatio = 1;
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(() {
-      tester.binding.setSurfaceSize(null);
-      tester.view.resetDevicePixelRatio();
-      tester.view.resetViewInsets();
-      tester.platformDispatcher.clearTextScaleFactorTestValue();
-    });
+    await _useSmallScreenWithLargeText(tester);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [chatProvider.overrideWith((ref) => _TestChatController())],
+        overrides: [
+          chatProvider.overrideWith(
+            (ref) => _TestChatController(
+              withErrors: true,
+              initialMessages: const [
+                ChatMessage(
+                  id: 'reply',
+                  role: MessageRole.assistant,
+                  text: 'Предыдущий ответ',
+                  contextUsage: ContextUsage(
+                    promptTokens: 7000,
+                    outputTokens: 420,
+                    window: 32768,
+                    windowReported: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         child: const OllamaChatApp(),
       ),
     );
     await tester.pumpAndSettle();
-    final composer = find.byType(ios.CupertinoTextField);
-    await tester.enterText(composer, 'Первая строка\nВторая строка');
-    tester.view.viewInsets = const FakeViewPadding(bottom: 265);
+    expect(find.text(_TestChatController.generationError), findsOneWidget);
+    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
+    final composer = find.byType(isIos ? ios.CupertinoTextField : TextField);
+    await tester.enterText(
+      composer,
+      'Первая строка\nВторая строка\nТретья строка\nЧетвёртая строка',
+    );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 285);
     await tester.pumpAndSettle();
 
-    final send = find.ancestor(
-      of: find.bySemanticsLabel('Отправить'),
-      matching: find.byType(ios.CupertinoButton),
-    );
+    final send = isIos
+        ? find.ancestor(
+            of: find.bySemanticsLabel('Отправить'),
+            matching: find.byType(ios.CupertinoButton),
+          )
+        : _button('Отправить');
     expect(send.hitTestable(), findsOneWidget);
-    expect(tester.getSize(send).width, greaterThanOrEqualTo(44));
-    expect(tester.getSize(send).height, greaterThanOrEqualTo(44));
-    expect(tester.getBottomLeft(send).dy, lessThanOrEqualTo(303));
+    final minimumTarget = isIos ? 44 : 48;
+    expect(tester.getSize(send).width, greaterThanOrEqualTo(minimumTarget));
+    expect(tester.getSize(send).height, greaterThanOrEqualTo(minimumTarget));
+    expect(tester.getBottomLeft(send).dy, lessThanOrEqualTo(283));
     expect(tester.takeException(), isNull);
-  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+  }, variant: platforms);
+
+  testWidgets('model search uses full identifiers with the keyboard open', (
+    tester,
+  ) async {
+    await _useSmallScreenWithLargeText(tester);
+    const model = 'hf.co/author/qwen3.6-35B-A3B-Beta-Edition-2026-GGUF:q6_k';
+    final controller = _TestChatController(
+      availableModels: const ['llava:latest', model],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [chatProvider.overrideWith((ref) => controller)],
+        child: const OllamaChatApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('model-picker')));
+    await tester.pumpAndSettle();
+    final search = defaultTargetPlatform == TargetPlatform.iOS
+        ? find.byType(ios.CupertinoSearchTextField)
+        : find.byType(TextField).last;
+    await tester.enterText(search, 'hf.co/author');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 285);
+    await tester.pumpAndSettle();
+    final result = find.text(displayModelName(model));
+    expect(result.hitTestable(), findsOneWidget);
+    await tester.tap(result);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(controller.model, model);
+    expect(tester.takeException(), isNull);
+  }, variant: platforms);
   testWidgets(
     'кольцо контекста показывает долю окна и раскрывает токены по нажатию',
     (tester) async {
@@ -179,11 +236,20 @@ void main() {
       expect(find.textContaining(tokens), findsNothing);
       expect(tester.takeException(), isNull);
     },
-    variant: const TargetPlatformVariant({
-      TargetPlatform.android,
-      TargetPlatform.iOS,
-    }),
+    variant: platforms,
   );
+}
+
+Future<void> _useSmallScreenWithLargeText(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(320, 568));
+  tester.view.devicePixelRatio = 1;
+  tester.platformDispatcher.textScaleFactorTestValue = 2;
+  addTearDown(() {
+    tester.binding.setSurfaceSize(null);
+    tester.view.resetDevicePixelRatio();
+    tester.view.resetViewInsets();
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+  });
 }
 
 Finder _button(String label) => find.byWidgetPredicate(
@@ -191,13 +257,34 @@ Finder _button(String label) => find.byWidgetPredicate(
 );
 
 class _TestChatController extends ChatController {
-  _TestChatController({this.initialMessages = const []});
+  _TestChatController({
+    this.initialMessages = const [],
+    this.availableModels = const ['llava:latest', 'qwen:latest'],
+    this.withErrors = false,
+  });
 
+  static const generationError =
+      'Слишком большой контекст для этой модели. Уменьшите размер контекста и попробуйте ещё раз.';
   final List<ChatMessage> initialMessages;
+  final List<String> availableModels;
+  final bool withErrors;
   final _database = _TestDatabase();
 
   @override
+  bool get supportsPhotos => withErrors;
+  @override
+  bool get agentAvailable => defaultTargetPlatform == TargetPlatform.android;
+  @override
+  bool get supportsTools => withErrors;
+
+  @override
   ChatDatabase get database => _database;
+
+  @override
+  Future<void> selectModel(String selected) async {
+    chat = chat?.copyWith(model: selected);
+    notifyListeners();
+  }
 
   @override
   Future<void> initialise(HostTrustPrompt confirmHost) async {
@@ -210,8 +297,13 @@ class _TestChatController extends ChatController {
     );
     profile = server;
     profiles = [server];
-    models = ['llava:latest', 'qwen:latest'];
+    models = availableModels;
     messages = initialMessages;
+    if (withErrors) {
+      connectionError =
+          'Не удалось подключиться к серверу Ollama. Проверьте адрес и параметры SSH.';
+      replyError = generationError;
+    }
     chat = ChatSummary(
       id: 'chat',
       title: 'Тестовый чат',

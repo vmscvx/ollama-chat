@@ -105,10 +105,11 @@ private final class IosChatNavigationBar: NSObject, FlutterPlatformView {
     compose.isEnabled = options["canCompose"] as? Bool == true
 
     let title = options["title"] as? String ?? "Ollama Chat"
+    let fullTitle = options["fullTitle"] as? String ?? title
     let status = options["status"] as? String
     let canPick = options["canPick"] as? Bool == true
     item.title = title
-    model.accessibilityLabel = canPick ? "Модель: \(title)" : title
+    model.accessibilityLabel = canPick ? "Модель: \(fullTitle)" : fullTitle
     model.accessibilityValue = status
     model.isUserInteractionEnabled = canPick
     model.accessibilityTraits = canPick ? .button : .header

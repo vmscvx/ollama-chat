@@ -124,14 +124,10 @@ class _ChatPageState extends ConsumerState<ChatPage>
   }
 
   Future<void> _chooseModel(ChatController state) async {
-    if (usesCupertino) FocusScope.of(context).unfocus();
+    FocusScope.of(context).unfocus();
     final selected = usesCupertino
-        ? await ios.showCupertinoSheet<String>(
-            context: context,
-            hasPlatformViews: Platform.isIOS,
-            showDragHandle: true,
-            scrollableBuilder: (_, controller) =>
-                _ModelPicker(state.models, state.model, scroll: controller),
+        ? await Navigator.of(context).push<String>(
+            platformRoute((_) => _ModelPicker(state.models, state.model)),
           )
         : await showPlatformSheet<String>(
             context: context,
@@ -273,7 +269,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
       if (!loading) unawaited(_recoverPhoto(ref.read(chatProvider)));
     });
     ref.listen(
-      chatProvider.select((state) => state.messages),
+      chatProvider.select(
+        (state) => (state.messages, state.connectionError, state.replyError),
+      ),
       (_, _) => _scheduleScroll(),
     );
 
@@ -282,7 +280,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
         state.models.contains(state.model) &&
         state.profile != null;
     final tunnel = state.profile?.mode == ConnectionMode.ssh;
-    final modelTitle = state.model.isEmpty ? 'Ollama Chat' : state.model;
+    final modelTitle = state.model.isEmpty
+        ? 'Ollama Chat'
+        : displayModelName(state.model);
     final contextUsage = state.messages.reversed
         .where((message) => message.model == state.model)
         .map((message) => message.contextUsage)
@@ -326,91 +326,53 @@ class _ChatPageState extends ConsumerState<ChatPage>
       icon: const Icon(Icons.edit_square),
     );
 
+    final notices = [
+      if (state.connectionError case final error?)
+        _StatusBar(
+          message: error,
+          action: 'Повторить',
+          onPressed: state.busy ? null : state.refreshModels,
+        ),
+      if (state.replyError case final error?) _StatusBar(message: error),
+    ];
     final body = SafeArea(
       top: false,
-      child: Column(
-        children: [
-          if (state.loadingModels)
-            usesCupertino
-                ? const PlatformSpinner(small: true)
-                : const LinearProgressIndicator(minHeight: 2),
-          if (state.connectionError case final error?)
-            _StatusBar(
-              message: error,
-              action: 'Повторить',
-              onPressed: state.busy ? null : state.refreshModels,
-            ),
-          if (state.replyError case final error?) _StatusBar(message: error),
-          Expanded(
-            child: state.loading
-                ? const Center(child: PlatformSpinner())
-                : state.messages.isEmpty
-                ? _empty(state)
-                : Stack(
-                    children: [
-                      NotificationListener<UserScrollNotification>(
-                        onNotification: _onUserScroll,
-                        child: ListView.builder(
-                          controller: _scroll,
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
-                          itemCount: state.messages.length,
-                          itemBuilder: (context, index) {
-                            final message = state.messages[index];
-                            final last = index == state.messages.length - 1;
-                            return Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 760,
-                                ),
-                                child: ChatMessageView(
-                                  key: ValueKey(message.id),
-                                  message: message,
-                                  streaming: state.generating && last,
-                                  onEdit:
-                                      ready && message.role == MessageRole.user
-                                      ? () => _edit(state, index)
-                                      : null,
-                                  onRegenerate:
-                                      ready &&
-                                          last &&
-                                          message.role == MessageRole.assistant
-                                      ? () {
-                                          _jumpToLatest();
-                                          unawaited(state.regenerate());
-                                        }
-                                      : null,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      if (!_follow)
-                        Positioned(
-                          bottom: 4,
-                          right: 12,
-                          child: PlatformIconButton(
-                            tonal: true,
-                            iosIcon: ios.CupertinoIcons.arrow_down_circle_fill,
-                            tooltip: 'К последнему сообщению',
-                            icon: const Icon(Icons.arrow_downward),
-                            onPressed: _jumpToLatest,
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
-          if (state.agentAvailable &&
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxHeight < 300;
+          final lines = constraints.maxHeight < 180
+              ? 1
+              : compact
+              ? 2
+              : usesCupertino
+              ? 4
+              : 5;
+          final showComposer =
               !state.loading &&
-              state.startupError == null)
-            _AgentControls(state: state),
-          if (!state.loading && state.startupError == null)
-            usesCupertino
-                ? _buildIosComposer(state, ready, contextRing)
-                : _buildComposer(state, ready, contextRing),
-        ],
+              state.startupError == null &&
+              (state.model.isNotEmpty || state.messages.isNotEmpty);
+          return Column(
+            children: [
+              if (state.loadingModels)
+                usesCupertino
+                    ? const PlatformSpinner(small: true)
+                    : const LinearProgressIndicator(minHeight: 2),
+              Expanded(
+                child: state.loading
+                    ? const Center(child: PlatformSpinner())
+                    : _timeline(state, ready, notices),
+              ),
+              if (showComposer &&
+                  state.agentAvailable &&
+                  (state.supportsTools || state.mode != ChatMode.standard))
+                _AgentControls(state: state, compact: compact),
+              if (showComposer)
+                usesCupertino
+                    ? _buildIosComposer(state, ready, contextRing, lines)
+                    : _buildComposer(state, ready, contextRing, lines),
+            ],
+          );
+        },
       ),
     );
 
@@ -420,6 +382,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
         body: ios.CupertinoPageScaffold(
           navigationBar: IosChatNavigation(
             title: modelTitle,
+            fullTitle: state.model.isEmpty ? null : state.model,
             status: tunnel ? _tunnelLabel(state.tunnelStatus) : null,
             actions: {
               'history': openHistory,
@@ -444,6 +407,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
       ),
       appBar: AppBar(
         title: TextButton(
+          key: const ValueKey('model-picker'),
           onPressed: chooseModel,
           style: TextButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -454,6 +418,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
               Flexible(
                 child: Text(
                   modelTitle,
+                  semanticsLabel: state.model.isEmpty ? null : state.model,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -478,6 +443,77 @@ class _ChatPageState extends ConsumerState<ChatPage>
     );
   }
 
+  Widget _timeline(ChatController state, bool ready, List<Widget> notices) {
+    final messages = state.messages;
+    final noticeSlivers = [
+      for (final notice in notices) SliverToBoxAdapter(child: notice),
+    ];
+    return Stack(
+      children: [
+        NotificationListener<UserScrollNotification>(
+          onNotification: _onUserScroll,
+          child: CustomScrollView(
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              if (messages.isEmpty) ...[
+                ...noticeSlivers,
+                SliverFillRemaining(hasScrollBody: false, child: _empty(state)),
+              ] else ...[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 4),
+                  sliver: SliverList.builder(
+                    itemCount: messages.length,
+                    itemBuilder: (context, index) {
+                      final message = messages[index];
+                      final last = index == messages.length - 1;
+                      return Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: ChatMessageView(
+                            key: ValueKey(message.id),
+                            message: message,
+                            streaming: state.generating && last,
+                            onEdit: ready && message.role == MessageRole.user
+                                ? () => _edit(state, index)
+                                : null,
+                            onRegenerate:
+                                ready &&
+                                    last &&
+                                    message.role == MessageRole.assistant
+                                ? () {
+                                    _jumpToLatest();
+                                    unawaited(state.regenerate());
+                                  }
+                                : null,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                ...noticeSlivers,
+                const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              ],
+            ],
+          ),
+        ),
+        if (!_follow && messages.isNotEmpty)
+          PositionedDirectional(
+            bottom: 4,
+            end: 12,
+            child: PlatformIconButton(
+              tonal: true,
+              iosIcon: ios.CupertinoIcons.arrow_down_circle_fill,
+              tooltip: 'К последнему сообщению',
+              icon: const Icon(Icons.arrow_downward),
+              onPressed: _jumpToLatest,
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _empty(ChatController state) {
     final hasProfile = state.profile != null;
     final hasModels = state.models.isNotEmpty;
@@ -489,7 +525,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
             ? 'Выберите модель Ollama'
             : 'Подключите Ollama');
     return Center(
-      child: SingleChildScrollView(
+      child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -511,7 +547,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
               const SizedBox(height: 10),
               Text(
                 hasProfile
-                    ? 'Список моделей загружается с вашего сервера.'
+                    ? state.loadingModels
+                          ? 'Загружаем список моделей с сервера.'
+                          : 'Обновите список после установки моделей на сервере.'
                     : 'Подключитесь по адресу сервера или через SSH.',
                 textAlign: TextAlign.center,
               ),
@@ -540,8 +578,10 @@ class _ChatPageState extends ConsumerState<ChatPage>
     ChatController state,
     bool ready,
     Widget? contextRing,
+    int lines,
   ) {
     final photo = _photo;
+    final previewSize = lines < 3 ? 36.0 : 52.0;
     final color = ios.CupertinoColors.secondarySystemBackground.resolveFrom(
       context,
     );
@@ -586,8 +626,8 @@ class _ChatPageState extends ConsumerState<ChatPage>
                                 borderRadius: BorderRadius.circular(10),
                                 child: Image.memory(
                                   photo.bytes,
-                                  width: 52,
-                                  height: 52,
+                                  width: previewSize,
+                                  height: previewSize,
                                   fit: BoxFit.cover,
                                   semanticLabel: 'Прикреплённое фото',
                                   errorBuilder: (_, _, _) =>
@@ -618,7 +658,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
                               textCapitalization: TextCapitalization.sentences,
                               keyboardType: TextInputType.multiline,
                               minLines: 1,
-                              maxLines: 4,
+                              maxLines: lines,
                             ),
                           ),
                           ?contextRing,
@@ -690,9 +730,15 @@ class _ChatPageState extends ConsumerState<ChatPage>
     );
   }
 
-  Widget _buildComposer(ChatController state, bool ready, Widget? contextRing) {
+  Widget _buildComposer(
+    ChatController state,
+    bool ready,
+    Widget? contextRing,
+    int lines,
+  ) {
     final theme = Theme.of(context);
     final photo = _photo;
+    final previewSize = lines < 3 ? 36.0 : 52.0;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 800),
@@ -717,8 +763,8 @@ class _ChatPageState extends ConsumerState<ChatPage>
                           borderRadius: BorderRadius.circular(10),
                           child: Image.memory(
                             photo.bytes,
-                            width: 52,
-                            height: 52,
+                            width: previewSize,
+                            height: previewSize,
                             errorBuilder: (context, error, stack) =>
                                 const Icon(Icons.broken_image_outlined),
                             fit: BoxFit.cover,
@@ -754,7 +800,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
                       child: PlatformField(
                         controller: _composer,
                         minLines: 1,
-                        maxLines: 5,
+                        maxLines: lines,
                         enabled: state.profile != null,
                         textCapitalization: TextCapitalization.sentences,
                         keyboardType: TextInputType.multiline,
@@ -898,63 +944,72 @@ class _ContextRing extends StatelessWidget {
 }
 
 class _AgentControls extends StatelessWidget {
-  const _AgentControls({required this.state});
+  const _AgentControls({required this.state, required this.compact});
 
   final ChatController state;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 800),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          children: [
-            Tooltip(
-              message: state.supportsTools
-                  ? 'Локальный Python и поиск в интернете'
-                  : 'Для агента нужна модель с поддержкой инструментов',
-              child: FilterChip(
-                avatar: const Icon(Icons.bolt_outlined, size: 18),
-                label: const Text('Агент'),
-                selected: state.mode == ChatMode.agent,
-                onSelected: _select(context, ChatMode.agent),
-              ),
-            ),
-            Tooltip(
-              message: 'Использовать веб-источники для ответа',
-              child: FilterChip(
-                avatar: const Icon(Icons.language, size: 18),
-                label: const Text('Искать в сети'),
-                selected: state.mode == ChatMode.webSearch,
-                onSelected: _select(context, ChatMode.webSearch),
-              ),
-            ),
-            if (state.agentProgress case final tool?)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox.square(
-                    dimension: 14,
-                    child: PlatformSpinner(small: true),
-                  ),
-                  const SizedBox(width: 8),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      tool.progressLabel,
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                  ),
-                ],
-              ),
-          ],
+  Widget build(BuildContext context) {
+    final controls = <Widget>[
+      Tooltip(
+        message: state.supportsTools
+            ? 'Локальный Python и поиск в интернете'
+            : 'Для агента нужна модель с поддержкой инструментов',
+        child: FilterChip(
+          avatar: const Icon(Icons.bolt_outlined, size: 18),
+          label: const Text('Агент'),
+          selected: state.mode == ChatMode.agent,
+          onSelected: _select(context, ChatMode.agent),
         ),
       ),
-    ),
-  );
+      Tooltip(
+        message: 'Использовать веб-источники для ответа',
+        child: FilterChip(
+          avatar: const Icon(Icons.language, size: 18),
+          label: const Text('Искать в сети'),
+          selected: state.mode == ChatMode.webSearch,
+          onSelected: _select(context, ChatMode.webSearch),
+        ),
+      ),
+      if (state.agentProgress case final tool?)
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox.square(
+              dimension: 14,
+              child: PlatformSpinner(small: true),
+            ),
+            const SizedBox(width: 8),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                tool.progressLabel,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            ),
+          ],
+        ),
+    ];
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 800),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: compact
+              ? SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(spacing: 8, children: controls),
+                )
+              : Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: controls,
+                ),
+        ),
+      ),
+    );
+  }
 
   ValueChanged<bool>? _select(BuildContext context, ChatMode mode) {
     if (state.busy || (!state.supportsTools && state.mode != mode)) return null;
@@ -1014,69 +1069,58 @@ class _StatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (usesCupertino) {
-      final label = action;
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: ios.CupertinoColors.secondarySystemBackground.resolveFrom(
-              context,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 4),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: usesCupertino
+                  ? ios.CupertinoColors.secondarySystemBackground.resolveFrom(
+                      context,
+                    )
+                  : colors.errorContainer,
+              borderRadius: BorderRadius.circular(12),
             ),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
-            child: Row(
-              children: [
-                Icon(
-                  ios.CupertinoIcons.exclamationmark_circle,
-                  size: 19,
-                  color: ios.CupertinoColors.systemRed.resolveFrom(context),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      message,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+              child: Row(
+                children: [
+                  Icon(
+                    usesCupertino
+                        ? ios.CupertinoIcons.exclamationmark_circle
+                        : Icons.error_outline,
+                    size: 19,
+                    color: usesCupertino
+                        ? ios.CupertinoColors.systemRed.resolveFrom(context)
+                        : colors.onErrorContainer,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        message,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: usesCupertino ? null : colors.onErrorContainer,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                if (label != null)
-                  PlatformIconButton(
-                    icon: const Icon(ios.CupertinoIcons.arrow_clockwise),
-                    tooltip: label,
-                    onPressed: onPressed,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    return Material(
-      color: Theme.of(context).colorScheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 5, 8, 5),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                message,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
-                ),
+                  if (action case final label?)
+                    PlatformIconButton(
+                      icon: const Icon(Icons.refresh),
+                      iosIcon: ios.CupertinoIcons.arrow_clockwise,
+                      tooltip: label,
+                      onPressed: onPressed,
+                    ),
+                ],
               ),
             ),
-            if (action case final label?)
-              PlatformButton(onPressed: onPressed, child: Text(label)),
-          ],
+          ),
         ),
       ),
     );
@@ -1084,11 +1128,10 @@ class _StatusBar extends StatelessWidget {
 }
 
 class _ModelPicker extends StatefulWidget {
-  const _ModelPicker(this.models, this.selected, {this.scroll});
+  const _ModelPicker(this.models, this.selected);
 
   final List<String> models;
   final String selected;
-  final ScrollController? scroll;
 
   @override
   State<_ModelPicker> createState() => _ModelPickerState();
@@ -1132,23 +1175,12 @@ class _ModelPickerState extends State<_ModelPicker> {
                 child: filtered.isEmpty
                     ? const Center(child: Text('Модели не найдены'))
                     : ListView.separated(
-                        controller: widget.scroll,
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         itemCount: filtered.length,
                         separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (_, index) {
-                          final model = filtered[index];
-                          return PlatformRow(
-                            title: Text(model),
-                            selected: model == widget.selected,
-                            trailing: model == widget.selected
-                                ? const Icon(ios.CupertinoIcons.check_mark)
-                                : const SizedBox.shrink(),
-                            onTap: () => Navigator.pop(context, model),
-                          );
-                        },
+                        itemBuilder: (_, index) => _modelRow(filtered[index]),
                       ),
               ),
             ],
@@ -1156,34 +1188,56 @@ class _ModelPickerState extends State<_ModelPicker> {
         ),
       );
     }
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      padding: EdgeInsets.only(bottom: keyboard),
       child: FractionallySizedBox(
-        heightFactor: 0.62,
-        child: Column(
-          children: [
-            search,
-            Expanded(
-              child: filtered.isEmpty
-                  ? const Center(child: Text('Модели не найдены'))
-                  : ListView.builder(
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        final model = filtered[index];
-                        return PlatformRow(
-                          title: Text(model),
-                          selected: model == widget.selected,
-                          trailing: model == widget.selected
-                              ? const Icon(Icons.check)
-                              : null,
-                          onTap: () => Navigator.pop(context, model),
-                        );
-                      },
-                    ),
-            ),
-          ],
+        heightFactor: keyboard > 0 ? 1 : .68,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              search,
+              Expanded(
+                child: filtered.isEmpty
+                    ? const Center(child: Text('Модели не найдены'))
+                    : ListView.builder(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        itemCount: filtered.length,
+                        itemBuilder: (_, index) => _modelRow(filtered[index]),
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _modelRow(String model) {
+    final namespaceEnd = model.lastIndexOf('/');
+    final selected = model == widget.selected;
+    return PlatformRow(
+      title: Text(
+        displayModelName(model),
+        maxLines: usesCupertino ? 1 : 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: namespaceEnd < 0
+          ? null
+          : Text(
+              model.substring(0, namespaceEnd),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+      selected: selected,
+      trailing: selected
+          ? Icon(usesCupertino ? ios.CupertinoIcons.check_mark : Icons.check)
+          : usesCupertino
+          ? const SizedBox.shrink()
+          : null,
+      onTap: () => Navigator.pop(context, model),
     );
   }
 }

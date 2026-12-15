@@ -15,10 +15,12 @@ class IosChatNavigation extends StatelessWidget
     super.key,
     required this.title,
     required this.actions,
+    this.fullTitle,
     this.status,
   });
 
   final String title;
+  final String? fullTitle;
   final String? status;
   final Map<String, VoidCallback?> actions;
 
@@ -42,6 +44,7 @@ class IosChatNavigation extends StatelessWidget
               configuration: {
                 'dark': dark,
                 'title': title,
+                'fullTitle': ?fullTitle,
                 'status': ?status,
                 'canCompose': actions['compose'] != null,
                 'canPick': actions['model'] != null,
@@ -55,7 +58,12 @@ class IosChatNavigation extends StatelessWidget
       );
     }
 
-    final model = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
+    final model = Text(
+      title,
+      semanticsLabel: fullTitle,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
     final chooseModel = actions['model'];
     return ios.CupertinoNavigationBar(
       transitionBetweenRoutes: false,
@@ -71,6 +79,7 @@ class IosChatNavigation extends StatelessWidget
       middle: chooseModel == null
           ? model
           : ios.CupertinoButton(
+              key: const ValueKey('model-picker'),
               padding: EdgeInsets.zero,
               onPressed: chooseModel,
               child: Row(

@@ -6,6 +6,8 @@ typedef Json = Map<String, Object?>;
 
 const maximumPhotoBytes = 1024 * 1024;
 
+String displayModelName(String id) => id.substring(id.lastIndexOf('/') + 1);
+
 enum ConnectionMode { direct, ssh }
 
 enum SshAuth { key, password }

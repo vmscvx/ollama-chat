@@ -65,7 +65,7 @@ class ChatMessageView extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
-                      message.model,
+                      displayModelName(message.model),
                       style: theme.textTheme.labelMedium?.copyWith(
                         color: metadataColor,
                       ),
