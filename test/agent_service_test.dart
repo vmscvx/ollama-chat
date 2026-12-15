@@ -148,8 +148,15 @@ void main() {
                     {
                       'name': 'Example Fixture',
                       'url': source,
+                      'datePublished': '2026-12-12',
                       'text':
                           'PS5 Metascore 91 out of 100, based on 12 reviews.',
+                    },
+                    {
+                      'name': 'Example Fixture launch review',
+                      'url': 'https://www.metacritic.com/news/example-launch/',
+                      'datePublished': '2026-11-22',
+                      'text': 'PS5 Metascore 94 at launch.',
                     },
                   ],
                 },
@@ -173,13 +180,13 @@ void main() {
         expect(messages.last['tool_name'], 'web_search');
         expect(messages.last['content'], contains('Metascore 91'));
         expect(messages.last['content'], contains(source));
+        expect(messages.last['content'], contains('2026-12-12'));
+        expect(messages.last['content'], contains('2026-11-22'));
         if (requests.length == 3) expect(body.containsKey('tools'), isFalse);
         return _stream([
           {
             'message': {
-              'content': requests.length == 2
-                  ? 'Игру ещё не выпустили.'
-                  : answer,
+              'content': requests.length == 2 ? 'Оценка на старте 94.' : answer,
             },
             'done': true,
           },
@@ -190,7 +197,7 @@ void main() {
       final deltas = await _respond(api, Completer<void>(), steps).toList();
       expect(deltas.map((delta) => delta.text).join(), answer);
       expect(requests, hasLength(3));
-      expect(steps.single.sources.single.url.toString(), source);
+      expect(steps.single.sources.first.url.toString(), source);
     },
   );
 
