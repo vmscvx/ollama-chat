@@ -62,6 +62,7 @@ class OllamaService {
     List<Json> tools = const [],
     List<Json> continuation = const [],
     String? toolInstructions,
+    bool? think,
     void Function(OllamaTurnStats stats)? onDone,
   }) async* {
     final uri = _endpoint(base, 'chat');
@@ -72,6 +73,7 @@ class OllamaService {
         'model': model,
         'stream': true,
         'options': settings.ollamaOptions,
+        'think': ?think,
         if (tools.isNotEmpty) 'tools': tools,
         'messages': [
           if (toolInstructions != null)

@@ -236,6 +236,7 @@ void main() {
           expect(DateTime.tryParse(tool['retrievedAt'] as String), isNotNull);
         } else {
           expect(body.containsKey('tools'), isFalse);
+          expect(body['think'], isFalse);
           expect(messages.last['role'], 'user');
           tool = decodeObject(jsonDecode(content.split('\n').last));
         }
