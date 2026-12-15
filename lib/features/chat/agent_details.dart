@@ -44,7 +44,7 @@ class _AgentDetailsState extends State<AgentDetails> {
             children: [
               for (final source in sources.values)
                 TextButton.icon(
-                  onPressed: () => _openSource(context, source.url),
+                  onPressed: () => openAgentSource(context, source.url),
                   icon: const Icon(Icons.open_in_new, size: 15),
                   label: Text(source.url.host),
                   style: TextButton.styleFrom(
@@ -74,23 +74,23 @@ class _AgentDetailsState extends State<AgentDetails> {
       ],
     );
   }
+}
 
-  Future<void> _openSource(BuildContext context, Uri url) async {
-    var opened = false;
-    try {
-      opened =
-          await AgentService.channel.invokeMethod<bool>('openSource', {
-            'url': url.toString(),
-          }) ??
-          false;
-    } on PlatformException {
-      // Copy the URL if the platform could not open it.
-    } on MissingPluginException {
-      // Backups can also be opened on platforms without the agent.
-    }
-    if (opened || !context.mounted) return;
-    await _copy(context, url.toString(), 'Ссылка скопирована');
+Future<void> openAgentSource(BuildContext context, Uri url) async {
+  var opened = false;
+  try {
+    opened =
+        await AgentService.channel.invokeMethod<bool>('openSource', {
+          'url': url.toString(),
+        }) ??
+        false;
+  } on PlatformException {
+    // Copy the URL if the platform could not open it.
+  } on MissingPluginException {
+    // Backups can also be opened on platforms without the agent.
   }
+  if (opened || !context.mounted) return;
+  await _copy(context, url.toString(), 'Ссылка скопирована');
 }
 
 class _StepDetail extends StatelessWidget {
@@ -106,7 +106,20 @@ class _StepDetail extends StatelessWidget {
       AgentTool.python => 'Python',
       AgentTool.search => 'Поиск в интернете',
       AgentTool.read => 'Чтение источника',
+      AgentTool.model => 'Ответ модели',
     };
+    final usage = [
+      if (step.elapsedMs case final elapsed?)
+        '${(elapsed / 1000).toStringAsFixed(1).replaceAll('.', ',')} с',
+      if (step.stats?.promptTokens case final tokens?) 'вход: $tokens токенов',
+      if (step.stats?.outputTokens case final tokens?) 'выход: $tokens токенов',
+      if (step.stats?.doneReason case final reason?)
+        switch (reason) {
+          'stop' => 'поток завершён',
+          'length' => 'достигнут лимит генерации',
+          _ => reason,
+        },
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: DecoratedBox(
@@ -142,6 +155,25 @@ class _StepDetail extends StatelessWidget {
                     ? const TextStyle(fontFamily: 'monospace')
                     : null,
               ),
+              if (usage.isNotEmpty)
+                Text(usage.join(' · '), style: theme.textTheme.labelMedium),
+              for (final source in step.sources) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => openAgentSource(context, source.url),
+                    child: Text([?source.id, source.title].join(' · ')),
+                  ),
+                ),
+                if (source.publishedAt case final published?)
+                  Text('Дата публикации: $published'),
+                if (step.finishedAt case final received?)
+                  Text(
+                    'Получено: ${received.toLocal().toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
+                  ),
+                if (source.excerpt.isNotEmpty) SelectableText(source.excerpt),
+              ],
               if (step.output.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text('Вывод', style: theme.textTheme.labelMedium),

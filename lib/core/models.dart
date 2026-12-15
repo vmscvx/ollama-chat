@@ -147,7 +147,7 @@ class ChatSummary {
     required this.updatedAt,
     this.model = '',
     this.settings = const GenerationSettings(),
-    this.agent = false,
+    this.mode = ChatMode.standard,
   });
 
   final String id;
@@ -155,21 +155,21 @@ class ChatSummary {
   final DateTime updatedAt;
   final String model;
   final GenerationSettings settings;
-  final bool agent;
+  final ChatMode mode;
 
   ChatSummary copyWith({
     String? title,
     DateTime? updatedAt,
     String? model,
     GenerationSettings? settings,
-    bool? agent,
+    ChatMode? mode,
   }) => ChatSummary(
     id: id,
     title: title ?? this.title,
     updatedAt: updatedAt ?? this.updatedAt,
     model: model ?? this.model,
     settings: settings ?? this.settings,
-    agent: agent ?? this.agent,
+    mode: mode ?? this.mode,
   );
 }
 

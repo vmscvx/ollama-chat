@@ -64,35 +64,24 @@ class AgentWeb {
       final data = decodeObject(payload['data']);
       final results = decodeObject(data['webPages'])['value'] as List<Object?>;
       final sources = <AgentSource>[];
-      final excerpts = <String>[];
       for (final item in results.take(5)) {
         final row = decodeObject(item);
-        final source = AgentSource.fromJson({
-          'title': row['name'],
-          'url': row['url'],
-        });
-        if (source == null) continue;
-        sources.add(source);
-        final date = row['datePublished'];
         final pageText = row['text'];
         final excerpt = pageText is String && pageText.trim().isNotEmpty
             ? pageText
-            : row['snippet'] as String? ?? '';
-        excerpts.add(
-          [
-            source.title,
-            source.url.toString(),
-            if (date is String && date.isNotEmpty) limitAgentText(date, 64),
-            limitAgentText(excerpt, 720),
-          ].join('\n'),
-        );
+            : row['snippet'];
+        final source = AgentSource.fromJson({
+          'title': row['name'],
+          'url': row['url'],
+          'publishedAt': _publishedAt(row['datePublished']),
+          if (excerpt is String) 'excerpt': limitAgentText(excerpt, 720),
+        });
+        if (source != null) sources.add(source);
       }
       return AgentStep(
         tool: AgentTool.search,
         input: query,
-        output: excerpts.isEmpty
-            ? 'По запросу нет результатов.'
-            : excerpts.join('\n\n'),
+        output: sources.isEmpty ? 'По запросу нет результатов.' : '',
         sources: sources,
       );
     } on http.RequestAbortedException {
@@ -104,6 +93,11 @@ class AgentWeb {
       timer.cancel();
     }
   }
+
+  String? _publishedAt(Object? value) =>
+      value is String && value.length <= 64 && DateTime.tryParse(value) != null
+      ? value
+      : null;
 
   AgentToolException _searchFailure(int code) =>
       AgentToolException(switch (code) {
@@ -174,9 +168,16 @@ class AgentWeb {
       final raw = utf8.decode(bytes, allowMalformed: true);
       var text = raw;
       var title = uri.host;
+      String? publishedAt;
       if (contentType != 'text/plain') {
         final page = html.parse(raw);
         title = page.querySelector('title')?.text.trim() ?? uri.host;
+        final date = page.querySelector(
+          'meta[property="article:published_time"], [itemprop="datePublished"]',
+        );
+        publishedAt = _publishedAt(
+          date?.attributes['content'] ?? date?.attributes['datetime'],
+        );
         final description = page
             .querySelector('meta[name="description"]')
             ?.attributes['content'];
@@ -194,18 +195,19 @@ class AgentWeb {
           main?.text ?? '',
         ].join('\n');
       }
-      text = limitAgentText(text.replaceAll(RegExp(r'\s+'), ' ').trim(), 6500);
+      text = limitAgentText(text.replaceAll(RegExp(r'\s+'), ' ').trim(), 4500);
       if (text.isEmpty) {
         throw const AgentToolException('На странице нет доступного текста.');
       }
       return AgentStep(
         tool: AgentTool.read,
         input: requested.toString(),
-        output: text,
         sources: [
           AgentSource(
             limitAgentText(title.isEmpty ? uri.host : title, 180),
             uri,
+            publishedAt: publishedAt,
+            excerpt: text,
           ),
         ],
       );

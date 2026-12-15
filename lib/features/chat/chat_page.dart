@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/agent_models.dart';
 import '../../core/models.dart';
 import '../../core/theme/platform_button.dart';
 import '../../core/theme/platform_widgets.dart';
@@ -803,7 +804,9 @@ class _AgentControls extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 800),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Row(
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
           children: [
             Tooltip(
               message: state.supportsTools
@@ -812,49 +815,57 @@ class _AgentControls extends StatelessWidget {
               child: FilterChip(
                 avatar: const Icon(Icons.bolt_outlined, size: 18),
                 label: const Text('Агент'),
-                selected: state.agentMode,
-                onSelected:
-                    state.busy || (!state.supportsTools && !state.agentMode)
-                    ? null
-                    : (enabled) async {
-                        try {
-                          await state.setAgentMode(enabled);
-                        } on Object catch (error) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  ChatController.errorMessage(error),
-                                ),
-                              ),
-                            );
-                          }
-                        }
-                      },
+                selected: state.mode == ChatMode.agent,
+                onSelected: _select(context, ChatMode.agent),
               ),
             ),
-            if (state.agentProgress case final tool?) ...[
-              const SizedBox(width: 8),
-              const SizedBox.square(
-                dimension: 14,
-                child: PlatformSpinner(small: true),
+            Tooltip(
+              message: 'Использовать веб-источники для ответа',
+              child: FilterChip(
+                avatar: const Icon(Icons.language, size: 18),
+                label: const Text('Искать в сети'),
+                selected: state.mode == ChatMode.webSearch,
+                onSelected: _select(context, ChatMode.webSearch),
               ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    tool.progressLabel,
-                    style: Theme.of(context).textTheme.labelMedium,
+            ),
+            if (state.agentProgress case final tool?)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox.square(
+                    dimension: 14,
+                    child: PlatformSpinner(small: true),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      tool.progressLabel,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                ],
               ),
-            ],
           ],
         ),
       ),
     ),
   );
+
+  ValueChanged<bool>? _select(BuildContext context, ChatMode mode) {
+    if (state.busy || (!state.supportsTools && state.mode != mode)) return null;
+    return (enabled) async {
+      try {
+        await state.setMode(enabled ? mode : ChatMode.standard);
+      } on Object catch (error) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(ChatController.errorMessage(error))),
+          );
+        }
+      }
+    };
+  }
 }
 
 String _tunnelLabel(TunnelStatus status) => switch (status) {

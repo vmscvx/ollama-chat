@@ -157,7 +157,14 @@ class ChatMessageView extends StatelessWidget {
                       ),
                     ),
                   if (message.text.isNotEmpty)
-                    _ResponseMarkdown(text: message.text),
+                    _ResponseMarkdown(
+                      text: message.text,
+                      sourceUrls: {
+                        for (final step in message.agentSteps)
+                          for (final source in step.sources)
+                            source.url.removeFragment(),
+                      },
+                    ),
                   if (message.agentSteps.isNotEmpty)
                     AgentDetails(message.agentSteps),
                   if (streaming &&
@@ -223,9 +230,10 @@ class ChatMessageView extends StatelessWidget {
 }
 
 class _ResponseMarkdown extends StatelessWidget {
-  const _ResponseMarkdown({required this.text});
+  const _ResponseMarkdown({required this.text, required this.sourceUrls});
 
   final String text;
+  final Set<Uri> sourceUrls;
 
   @override
   Widget build(BuildContext context) =>
@@ -236,6 +244,12 @@ class _ResponseMarkdown extends StatelessWidget {
           data: text,
           selectable: true,
           extensionSet: md.ExtensionSet.gitHubFlavored,
+          onTapLink: (text, href, title) {
+            final url = Uri.tryParse(href ?? '');
+            if (url != null && sourceUrls.contains(url.removeFragment())) {
+              openAgentSource(context, url);
+            }
+          },
           builders: {'pre': _CodeBlockBuilder()},
           // Render alt text locally without loading arbitrary URLs from Ollama output.
           imageBuilder: (uri, title, alt) => Text(alt ?? 'Изображение'),

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../core/agent_models.dart';
 import '../../core/models.dart';
 
 class OllamaException implements Exception {
@@ -61,6 +62,7 @@ class OllamaService {
     List<Json> tools = const [],
     List<Json> continuation = const [],
     String? toolInstructions,
+    void Function(OllamaTurnStats stats)? onDone,
   }) async* {
     final uri = _endpoint(base, 'chat');
     final request = http.AbortableRequest('POST', uri, abortTrigger: abort)
@@ -133,6 +135,7 @@ class OllamaService {
         }
       }
       if (event['done'] == true) {
+        onDone?.call(OllamaTurnStats.fromJson(event));
         finished = true;
         break;
       }

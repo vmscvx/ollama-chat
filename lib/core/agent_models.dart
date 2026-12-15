@@ -1,18 +1,38 @@
 enum AgentTool {
   python('Выполняю Python'),
   search('Ищу в интернете'),
-  read('Читаю источник');
+  read('Читаю источник'),
+  model('Формирую ответ');
 
   const AgentTool(this.progressLabel);
 
   final String progressLabel;
 }
 
+enum ChatMode { standard, agent, webSearch }
+
 class AgentSource {
-  const AgentSource(this.title, this.url);
+  const AgentSource(
+    this.title,
+    this.url, {
+    this.id,
+    this.publishedAt,
+    this.excerpt = '',
+  });
 
   final String title;
   final Uri url;
+  final String? id;
+  final String? publishedAt;
+  final String excerpt;
+
+  AgentSource withId(String value) => AgentSource(
+    title,
+    url,
+    id: value,
+    publishedAt: publishedAt,
+    excerpt: excerpt,
+  );
 
   static AgentSource? fromJson(Object? value) {
     if (value is! Map<String, Object?>) return null;
@@ -31,10 +51,44 @@ class AgentSource {
           ? limitAgentText(title.trim(), 180)
           : uri.host,
       uri,
+      id: _string(value['id'], 24),
+      publishedAt: _string(value['publishedAt'], 64),
+      excerpt: _string(value['excerpt'], 4500) ?? '',
     );
   }
 
-  Map<String, Object?> toJson() => {'title': title, 'url': url.toString()};
+  Map<String, Object?> toJson() => {
+    'title': title,
+    'url': url.toString(),
+    'id': ?id,
+    'publishedAt': ?publishedAt,
+    if (excerpt.isNotEmpty) 'excerpt': excerpt,
+  };
+}
+
+class OllamaTurnStats {
+  const OllamaTurnStats({
+    this.doneReason,
+    this.promptTokens,
+    this.outputTokens,
+  });
+
+  factory OllamaTurnStats.fromJson(Map<String, Object?> value) =>
+      OllamaTurnStats(
+        doneReason: _string(value['done_reason'], 50),
+        promptTokens: _count(value['prompt_eval_count']),
+        outputTokens: _count(value['eval_count']),
+      );
+
+  final String? doneReason;
+  final int? promptTokens;
+  final int? outputTokens;
+
+  Map<String, Object?> toJson() => {
+    'done_reason': ?doneReason,
+    'prompt_eval_count': ?promptTokens,
+    'eval_count': ?outputTokens,
+  };
 }
 
 sealed class AgentArtifact {
@@ -122,6 +176,9 @@ class AgentStep {
     this.error,
     this.sources = const [],
     this.artifacts = const [],
+    this.elapsedMs,
+    this.finishedAt,
+    this.stats,
   });
 
   final AgentTool tool;
@@ -130,11 +187,14 @@ class AgentStep {
   final String? error;
   final List<AgentSource> sources;
   final List<AgentArtifact> artifacts;
+  final int? elapsedMs;
+  final DateTime? finishedAt;
+  final OllamaTurnStats? stats;
 
   static List<AgentStep> readList(Object? value) {
     if (value is! List<Object?>) return const [];
     return [
-      for (final item in value.whereType<Map<String, Object?>>().take(12))
+      for (final item in value.whereType<Map<String, Object?>>().take(20))
         if (AgentTool.values
                 .where((tool) => tool.name == item['tool'])
                 .firstOrNull
@@ -148,6 +208,16 @@ class AgentStep {
                 : null,
             sources: _read(item['sources'], AgentSource.fromJson, 5),
             artifacts: readArtifacts(item['artifacts']),
+            elapsedMs: _count(item['elapsedMs']),
+            finishedAt: DateTime.tryParse(
+              _string(item['finishedAt'], 64) ?? '',
+            ),
+            stats: switch (item['stats']) {
+              final Map<String, Object?> stats => OllamaTurnStats.fromJson(
+                stats,
+              ),
+              _ => null,
+            },
           ),
     ];
   }
@@ -170,8 +240,18 @@ class AgentStep {
     'error': ?error,
     'sources': [for (final source in sources) source.toJson()],
     'artifacts': [for (final artifact in artifacts) artifact.toJson()],
+    'elapsedMs': ?elapsedMs,
+    'finishedAt': ?finishedAt?.toIso8601String(),
+    'stats': ?stats?.toJson(),
   };
 }
+
+String? _string(Object? value, int limit) =>
+    value is String && value.trim().isNotEmpty
+    ? limitAgentText(value, limit)
+    : null;
+
+int? _count(Object? value) => value is int && value >= 0 ? value : null;
 
 String limitAgentText(String text, int limit) =>
     text.length <= limit ? text : String.fromCharCodes(text.runes.take(limit));

@@ -70,6 +70,9 @@ void main() {
                     'Результат готов. [Python](https://www.python.org/downloads/)',
               },
               'done': true,
+              'done_reason': 'stop',
+              'prompt_eval_count': 123,
+              'eval_count': 12,
             },
           ]),
         };
@@ -98,12 +101,15 @@ void main() {
         deltas.map((delta) => delta.text).join(),
         'Результат готов. [Python](https://www.python.org/downloads/)',
       );
-      expect(steps.map((step) => step.tool), [
+      final tools = steps
+          .where((step) => step.tool != AgentTool.model)
+          .toList();
+      expect(tools.map((step) => step.tool), [
         AgentTool.search,
         AgentTool.python,
       ]);
-      expect(steps.first.sources.single.url.host, 'www.python.org');
-      expect((steps.last.artifacts.single as AgentTable).rows, [
+      expect(tools.first.sources.single.url.host, 'www.python.org');
+      expect((tools.last.artifacts.single as AgentTable).rows, [
         ['3.x'],
       ]);
       final firstMessages = requests.first['messages'] as List<Object?>;
@@ -124,6 +130,9 @@ void main() {
       ]);
       expect(followUp.last['tool_name'], 'run_python');
       expect(followUp.last['content'], contains('"row_count":1'));
+      expect(steps.last.stats?.promptTokens, 123);
+      expect(steps.last.stats?.outputTokens, 12);
+      expect(steps.last.stats?.doneReason, 'stop');
       expect(calls.map((call) => call.method), ['runPython', 'closePython']);
     },
   );
@@ -132,7 +141,7 @@ void main() {
     'retries an ungrounded draft using the requested site results',
     () async {
       const source = 'https://www.metacritic.com/game/example-fixture/';
-      const answer = 'Оценка 91/100. [Metacritic]($source)';
+      const answer = 'Оценка PS5 91/100 по данным от 12 декабря. [S1]';
       final requests = <Json>[];
       final steps = <AgentStep>[];
       final api = MockClient((request) async {
@@ -178,15 +187,30 @@ void main() {
           });
         }
         expect(messages.last['tool_name'], 'web_search');
-        expect(messages.last['content'], contains('Metascore 91'));
-        expect(messages.last['content'], contains(source));
-        expect(messages.last['content'], contains('2026-12-12'));
-        expect(messages.last['content'], contains('2026-11-22'));
+        final tool = decodeObject(
+          jsonDecode(messages.last['content'] as String),
+        );
+        expect(tool['origin'], 'search_index');
+        expect(tool['query'], 'Example Fixture');
+        expect(DateTime.tryParse(tool['retrievedAt'] as String), isNotNull);
+        final sources = (tool['sources'] as List<Object?>)
+            .whereType<Json>()
+            .toList();
+        expect(sources.first, {
+          'title': 'Example Fixture',
+          'url': source,
+          'id': 'S1',
+          'publishedAt': '2026-12-12',
+          'excerpt': 'PS5 Metascore 91 out of 100, based on 12 reviews.',
+        });
+        expect(sources.last['publishedAt'], '2026-11-22');
         if (requests.length == 3) expect(body.containsKey('tools'), isFalse);
         return _stream([
           {
             'message': {
-              'content': requests.length == 2 ? 'Оценка на старте 94.' : answer,
+              'content': requests.length == 2
+                  ? 'Оценка PS5 94/100. [S1]'
+                  : answer,
             },
             'done': true,
           },
@@ -195,9 +219,21 @@ void main() {
       addTearDown(api.close);
 
       final deltas = await _respond(api, Completer<void>(), steps).toList();
-      expect(deltas.map((delta) => delta.text).join(), answer);
+      expect(
+        deltas.map((delta) => delta.text).join(),
+        answer.replaceFirst('[S1]', '[S1](<$source>)'),
+      );
       expect(requests, hasLength(3));
-      expect(steps.single.sources.first.url.toString(), source);
+      expect(
+        steps
+            .singleWhere((step) => step.tool == AgentTool.search)
+            .sources
+            .first
+            .url
+            .toString(),
+        source,
+      );
+      expect(steps.any((step) => step.output.contains('Черновик')), isTrue);
     },
   );
 
@@ -226,9 +262,47 @@ void main() {
     final deltas = await _respond(api, Completer<void>(), steps).toList();
     expect(
       deltas.map((delta) => delta.text).join(),
-      'Не удалось подтвердить ответ по доступным веб-источникам.',
+      'Не удалось подтвердить ответ по доступным веб-источникам. По запросу нет результатов.',
     );
-    expect(steps.single.sources, isEmpty);
+    expect(
+      steps.singleWhere((step) => step.tool == AgentTool.search).sources,
+      isEmpty,
+    );
+    expect(chats, 2);
+  });
+
+  test('explicit web mode retries a model that skips the search', () async {
+    final steps = <AgentStep>[];
+    var chats = 0;
+    final api = MockClient((request) async {
+      expect(request.url.host, '127.0.0.1');
+      final body = decodeObject(jsonDecode(request.body));
+      final tools = (body['tools'] as List<Object?>).whereType<Json>();
+      expect(tools.map((value) => decodeObject(value['function'])['name']), [
+        'web_search',
+        'read_page',
+      ]);
+      chats++;
+      return _stream([
+        {
+          'message': {'content': 'Рейтинг 88/100.'},
+          'done': true,
+        },
+      ]);
+    });
+    addTearDown(api.close);
+
+    final deltas = await _respond(
+      api,
+      Completer<void>(),
+      steps,
+      requireWeb: true,
+    ).toList();
+    expect(
+      deltas.map((delta) => delta.text).join(),
+      contains('Модель не вызвала веб-инструмент.'),
+    );
+    expect(deltas.map((delta) => delta.text).join(), isNot(contains('88')));
     expect(chats, 2);
   });
 
@@ -260,7 +334,10 @@ void main() {
       stop.complete();
       await run;
       expect(requests, 1);
-      expect(steps.single.error, 'Выполнение остановлено.');
+      expect(
+        steps.singleWhere((step) => step.tool == AgentTool.python).error,
+        'Выполнение остановлено.',
+      );
     },
   );
 
@@ -288,8 +365,9 @@ void main() {
 Stream<ChatDelta> _respond(
   http.Client client,
   Completer<void> stop,
-  List<AgentStep> steps,
-) => AgentService(OllamaService(client), AgentWeb(client)).respond(
+  List<AgentStep> steps, {
+  bool requireWeb = false,
+}) => AgentService(OllamaService(client), AgentWeb(client)).respond(
   base: Uri.parse('http://127.0.0.1:11434'),
   model: 'qwen3',
   settings: const GenerationSettings(),
@@ -304,6 +382,7 @@ Stream<ChatDelta> _respond(
   session: 'session-test',
   searchKey: 'test-key',
   stop: stop,
+  requireWeb: requireWeb,
   onProgress: (_) {},
   onStep: (step) async => steps.add(step),
 );

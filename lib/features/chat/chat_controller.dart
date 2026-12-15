@@ -73,7 +73,7 @@ class ChatController extends ChangeNotifier {
       (chat?.model.isNotEmpty ?? false) ? chat!.model : _newChatModel;
   bool get supportsPhotos => _capabilities[model]?.contains('vision') ?? false;
   bool get agentAvailable => Platform.isAndroid;
-  bool get agentMode => agentAvailable && (chat?.agent ?? false);
+  ChatMode get mode => chat?.mode ?? ChatMode.standard;
   bool get supportsTools => _capabilities[model]?.contains('tools') ?? false;
   bool get generating => _abort != null;
   bool get busy => generating || switching;
@@ -289,9 +289,13 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> setAgentMode(bool enabled) async {
-    if (!agentAvailable || busy || (enabled && !supportsTools)) return;
-    final updated = (chat ?? _newChat()).copyWith(agent: enabled);
+  Future<void> setMode(ChatMode mode) async {
+    if (!agentAvailable ||
+        busy ||
+        (mode != ChatMode.standard && !supportsTools)) {
+      return;
+    }
+    final updated = (chat ?? _newChat()).copyWith(mode: mode);
     if (messages.isNotEmpty) await database.saveChat(updated);
     chat = updated;
     replyError = null;
@@ -438,7 +442,7 @@ class ChatController extends ChangeNotifier {
     replyError = null;
 
     final current = chat ?? _newChat();
-    final useAgent = agentAvailable && current.agent;
+    final useAgent = agentAvailable && current.mode != ChatMode.standard;
     if (useAgent && !supportsTools) {
       replyError =
           'Выбранная модель не поддерживает инструменты режима агента.';
@@ -512,6 +516,7 @@ class ChatController extends ChangeNotifier {
               includePhotos: includePhotos,
               session: responseId,
               searchKey: await secrets.langSearchKey(),
+              requireWeb: current.mode == ChatMode.webSearch,
               stop: abort,
               onProgress: (tool) {
                 agentProgress = tool;

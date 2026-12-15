@@ -265,7 +265,8 @@ class ChatDatabase {
                 'updated_at': chat.updatedAt.millisecondsSinceEpoch,
                 'model': chat.model,
                 'settings': chat.settings.toJson(),
-                if (chat.agent) 'agent': 1,
+                if (chat.mode != ChatMode.standard) 'agent': 1,
+                if (chat.mode == ChatMode.webSearch) 'web_search': true,
                 'messages': [
                   for (final message in await _readMessages(tx, chat.id))
                     {
@@ -301,6 +302,7 @@ class ChatDatabase {
         final row = decodeObject(item);
         final chat = _chatFromRow({
           ...row,
+          if (row['web_search'] == true) 'agent': 2,
           'settings': jsonEncode(decodeObject(row['settings'])),
         });
         final existing = await tx.query(
@@ -354,7 +356,11 @@ class ChatDatabase {
     'updated_at': chat.updatedAt.millisecondsSinceEpoch,
     'model': chat.model,
     'settings': jsonEncode(chat.settings.toJson()),
-    'agent': chat.agent ? 1 : 0,
+    'agent': switch (chat.mode) {
+      ChatMode.standard => 0,
+      ChatMode.agent => 1,
+      ChatMode.webSearch => 2,
+    },
   };
 
   ChatSummary _chatFromRow(Json row) => ChatSummary(
@@ -362,7 +368,11 @@ class ChatDatabase {
     title: row['title'] as String,
     updatedAt: DateTime.fromMillisecondsSinceEpoch(row['updated_at'] as int),
     model: row['model'] as String,
-    agent: row['agent'] == 1,
+    mode: switch (row['agent']) {
+      1 => ChatMode.agent,
+      2 => ChatMode.webSearch,
+      _ => ChatMode.standard,
+    },
     settings: GenerationSettings.fromJson(
       decodeObject(jsonDecode(row['settings'] as String)),
     ),
