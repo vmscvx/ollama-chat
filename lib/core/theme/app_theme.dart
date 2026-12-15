@@ -9,16 +9,26 @@ ThemeData appTheme(Brightness brightness, {bool cupertino = false}) {
       primary: dark ? const Color(0xff66b0ff) : const Color(0xff0063c7),
       onPrimary: dark ? Colors.black : Colors.white,
       surface: dark ? Colors.black : Colors.white,
+      onSurface: dark ? Colors.white : Colors.black,
+      onSurfaceVariant: dark
+          ? const Color(0xffaeaeb2)
+          : const Color(0xff636366),
       surfaceContainerLow: dark
           ? const Color(0xff1c1c1e)
           : const Color(0xfff2f2f7),
       surfaceContainerHigh: dark
-          ? const Color(0xff252830)
-          : const Color(0xffe9f1fb),
+          ? const Color(0xff262628)
+          : const Color(0xffefeff4),
     );
     return ThemeData(
       brightness: brightness,
       colorScheme: colors,
+      textTheme: const TextTheme(
+        bodyLarge: TextStyle(fontSize: 17, height: 1.35, letterSpacing: 0),
+        bodyMedium: TextStyle(fontSize: 15, height: 1.35, letterSpacing: 0),
+        labelMedium: TextStyle(fontSize: 13, letterSpacing: 0),
+        headlineSmall: TextStyle(fontSize: 23, fontWeight: FontWeight.w600),
+      ),
       dividerColor: dark ? const Color(0xff38383a) : const Color(0xffe5e5ea),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,

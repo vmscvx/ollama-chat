@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import '../../core/theme/platform_button.dart';
 import '../../core/theme/platform_widgets.dart';
 import 'chat_controller.dart';
 
@@ -82,6 +83,7 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
           ),
           PlatformDialogAction(
             primary: true,
+            destructive: true,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Удалить'),
           ),
@@ -91,6 +93,134 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
     if (!mounted || confirmed != true) return;
     await ref.read(chatProvider).deleteChat(chat.id);
     if (mounted) _reload();
+  }
+
+  void _newChat() {
+    Navigator.pop(context);
+    unawaited(widget.onNew());
+  }
+
+  void _settings() {
+    if (!usesCupertino) Navigator.pop(context);
+    widget.onSettings();
+  }
+
+  Widget _search() => PlatformSearchField(
+    controller: _query,
+    onChanged: (_) {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 220), _reload);
+    },
+    placeholder: 'Поиск по истории',
+  );
+
+  Widget _entry(
+    List<ChatSummary> chats,
+    int index,
+    bool busy,
+    String? selectedId,
+    String? title,
+  ) {
+    final chat = chats[index];
+    final group = _group(chat.updatedAt);
+    final newGroup = index == 0 || _group(chats[index - 1].updatedAt) != group;
+    final selected = chat.id == selectedId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (newGroup)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            child: Semantics(
+              header: usesCupertino,
+              child: Text(
+                group,
+                style: usesCupertino
+                    ? ios.CupertinoTheme.of(
+                        context,
+                      ).textTheme.textStyle.copyWith(
+                        fontSize: 13,
+                        color: ios.CupertinoColors.secondaryLabel.resolveFrom(
+                          context,
+                        ),
+                      )
+                    : Theme.of(context).textTheme.labelMedium,
+              ),
+            ),
+          )
+        else if (usesCupertino)
+          const Divider(height: 1, indent: 16, endIndent: 16),
+        PlatformRow(
+          selected: selected,
+          dense: true,
+          title: Text(
+            selected ? title ?? chat.title : chat.title,
+            maxLines: usesCupertino ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: usesCupertino && selected
+                ? const TextStyle(fontWeight: FontWeight.w600)
+                : null,
+          ),
+          onTap: busy
+              ? null
+              : () {
+                  Navigator.pop(context);
+                  unawaited(widget.onOpen(chat));
+                },
+          trailing: PlatformActionMenu(
+            enabled: !busy,
+            tooltip: 'Действия с чатом',
+            onSelected: (action) async {
+              try {
+                if (action == 'rename') {
+                  await _rename(chat);
+                } else {
+                  await _delete(chat);
+                }
+              } on Object catch (error) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(ChatController.errorMessage(error))),
+                  );
+                }
+              }
+            },
+            options: const {'rename': 'Переименовать', 'delete': 'Удалить'},
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget? _historyState(AsyncSnapshot<List<ChatSummary>> snapshot) {
+    final String text;
+    if (snapshot.hasError) {
+      text = 'Не удалось загрузить историю.';
+    } else if (snapshot.data == null) {
+      return const Center(child: PlatformSpinner());
+    } else if (snapshot.data!.isEmpty) {
+      text = _query.text.trim().isEmpty
+          ? 'Чатов пока нет'
+          : 'Ничего не найдено';
+    } else {
+      return null;
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: usesCupertino
+              ? TextStyle(
+                  color: ios.CupertinoColors.secondaryLabel.resolveFrom(
+                    context,
+                  ),
+                )
+              : null,
+        ),
+      ),
+    );
   }
 
   @override
@@ -106,154 +236,98 @@ class _ChatDrawerState extends ConsumerState<ChatDrawer> {
         if (!next.$1) _reload();
       },
     );
-    final body = SafeArea(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+
+    if (usesCupertino) {
+      return FutureBuilder<List<ChatSummary>>(
+        future: _history,
+        builder: (context, snapshot) {
+          final status = _historyState(snapshot);
+          final chats = snapshot.data ?? const <ChatSummary>[];
+          return IosListPage(
+            title: 'История',
+            grouped: false,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                PlatformButton(
-                  primary: true,
-                  onPressed: busy
-                      ? null
-                      : () {
-                          Navigator.pop(context);
-                          unawaited(widget.onNew());
-                        },
-                  icon: const Icon(Icons.add),
-                  child: const Text('Новый чат'),
+                PlatformIconButton(
+                  icon: const Icon(ios.CupertinoIcons.settings),
+                  tooltip: 'Настройки',
+                  onPressed: busy ? null : _settings,
                 ),
-                const SizedBox(height: 12),
-                PlatformSearchField(
-                  controller: _query,
-                  onChanged: (_) {
-                    _debounce?.cancel();
-                    _debounce = Timer(
-                      const Duration(milliseconds: 220),
-                      _reload,
-                    );
-                  },
-                  placeholder: 'Поиск по истории',
+                PlatformIconButton(
+                  icon: const Icon(ios.CupertinoIcons.square_pencil),
+                  tooltip: 'Новый чат',
+                  onPressed: busy ? null : _newChat,
                 ),
               ],
             ),
-          ),
-          Expanded(
-            child: FutureBuilder<List<ChatSummary>>(
-              future: _history,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return const Center(
-                    child: Text('Не удалось загрузить историю.'),
-                  );
-                }
-                final chats = snapshot.data;
-                if (chats == null) {
-                  return const Center(child: PlatformSpinner());
-                }
-                if (chats.isEmpty) {
-                  return Center(
-                    child: Text(
-                      _query.text.trim().isEmpty
-                          ? 'Чатов пока нет'
-                          : 'Ничего не найдено',
-                    ),
-                  );
-                }
-                return ListView.builder(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: _search(),
+                ),
+              ),
+              if (status != null)
+                SliverFillRemaining(hasScrollBody: false, child: status)
+              else
+                SliverList.builder(
                   itemCount: chats.length,
-                  itemBuilder: (context, index) {
-                    final chat = chats[index];
-                    final group = _group(chat.updatedAt);
-                    final newGroup =
-                        index == 0 ||
-                        _group(chats[index - 1].updatedAt) != group;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (newGroup)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                            child: Text(
-                              group,
-                              style: Theme.of(context).textTheme.labelMedium,
-                            ),
-                          ),
-                        PlatformRow(
-                          selected: selectedId == chat.id,
-                          dense: true,
-                          title: Text(
-                            selectedId == chat.id
-                                ? title ?? chat.title
-                                : chat.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onTap: busy
-                              ? null
-                              : () {
-                                  Navigator.pop(context);
-                                  unawaited(widget.onOpen(chat));
-                                },
-                          trailing: PlatformActionMenu(
-                            enabled: !busy,
-                            tooltip: 'Действия с чатом',
-                            onSelected: (action) async {
-                              try {
-                                if (action == 'rename') {
-                                  await _rename(chat);
-                                } else {
-                                  await _delete(chat);
-                                }
-                              } on Object catch (error) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        ChatController.errorMessage(error),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
-                            options: const {
-                              'rename': 'Переименовать',
-                              'delete': 'Удалить',
-                            },
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
+                  itemBuilder: (_, index) =>
+                      _entry(chats, index, busy, selectedId, title),
+                ),
+            ],
+          );
+        },
+      );
+    }
+
+    return Drawer(
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  PlatformButton(
+                    primary: true,
+                    onPressed: busy ? null : _newChat,
+                    icon: const Icon(Icons.add),
+                    child: const Text('Новый чат'),
+                  ),
+                  const SizedBox(height: 12),
+                  _search(),
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          PlatformRow(
-            enabled: !busy,
-            leading: Icon(
-              usesCupertino
-                  ? ios.CupertinoIcons.settings
-                  : Icons.settings_outlined,
+            Expanded(
+              child: FutureBuilder<List<ChatSummary>>(
+                future: _history,
+                builder: (context, snapshot) {
+                  final status = _historyState(snapshot);
+                  if (status != null) return status;
+                  final chats = snapshot.data!;
+                  return ListView.builder(
+                    itemCount: chats.length,
+                    itemBuilder: (_, index) =>
+                        _entry(chats, index, busy, selectedId, title),
+                  );
+                },
+              ),
             ),
-            title: const Text('Настройки'),
-            onTap: busy
-                ? null
-                : () {
-                    Navigator.pop(context);
-                    widget.onSettings();
-                  },
-          ),
-        ],
+            const Divider(height: 1),
+            PlatformRow(
+              enabled: !busy,
+              leading: const Icon(Icons.settings_outlined),
+              title: const Text('Настройки'),
+              onTap: busy ? null : _settings,
+            ),
+          ],
+        ),
       ),
     );
-    return usesCupertino
-        ? PlatformPage(title: const Text('История'), body: body)
-        : Drawer(child: body);
   }
 }
 

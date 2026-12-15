@@ -40,6 +40,9 @@ class ChatMessageView extends StatelessWidget {
     final colors = theme.colorScheme;
     final user = message.role == MessageRole.user;
     final photo = message.photo;
+    final metadataColor = usesCupertino
+        ? ios.CupertinoColors.secondaryLabel.resolveFrom(context)
+        : colors.primary;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
@@ -63,7 +66,7 @@ class ChatMessageView extends StatelessWidget {
                     child: Text(
                       message.model,
                       style: theme.textTheme.labelMedium?.copyWith(
-                        color: colors.primary,
+                        color: metadataColor,
                       ),
                     ),
                   ),
@@ -87,6 +90,9 @@ class ChatMessageView extends StatelessWidget {
                               borderRadius: BorderRadius.circular(12),
                               child: Image.memory(
                                 photo.bytes,
+                                semanticLabel: usesCupertino
+                                    ? 'Фото в сообщении'
+                                    : null,
                                 fit: BoxFit.contain,
                                 height: 200,
                                 errorBuilder: (context, error, stack) =>
@@ -176,12 +182,12 @@ class ChatMessageView extends StatelessWidget {
                     (message.text.isNotEmpty ||
                         onRegenerate != null ||
                         onEdit != null))
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+                  Wrap(
                     children: [
                       if (message.text.isNotEmpty)
                         PlatformIconButton(
                           iosIcon: ios.CupertinoIcons.doc_on_doc,
+                          iosColor: metadataColor,
                           tooltip: 'Копировать сообщение',
                           icon: const Icon(Icons.content_copy, size: 17),
                           onPressed: () => copyText(context, message.text),
@@ -189,6 +195,7 @@ class ChatMessageView extends StatelessWidget {
                       if (onEdit != null)
                         PlatformIconButton(
                           iosIcon: ios.CupertinoIcons.pencil,
+                          iosColor: metadataColor,
                           tooltip: 'Редактировать',
                           icon: const Icon(Icons.edit_outlined, size: 18),
                           onPressed: onEdit,
@@ -196,6 +203,7 @@ class ChatMessageView extends StatelessWidget {
                       if (onRegenerate != null)
                         PlatformIconButton(
                           iosIcon: ios.CupertinoIcons.arrow_clockwise,
+                          iosColor: metadataColor,
                           tooltip: 'Повторить генерацию',
                           icon: const Icon(Icons.refresh, size: 20),
                           onPressed: onRegenerate,

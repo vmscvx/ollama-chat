@@ -344,6 +344,7 @@ class PresetsPage extends ConsumerWidget {
                                 ),
                                 PlatformDialogAction(
                                   primary: true,
+                                  destructive: true,
                                   onPressed: () => Navigator.pop(context, true),
                                   child: const Text('Удалить'),
                                 ),

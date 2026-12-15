@@ -30,4 +30,4 @@ GitHub Actions публикует `app-release.apk` при пуше в `main` и
 
 ## Тестовая установка на iPhone
 
-Workflow **iOS** собирает приложение на macOS и публикует `app-unsigned.ipa` в артефактах GitHub Actions. Распакуйте скачанный ZIP и откройте IPA в SideStore или AltStore для подписи и установки своей учётной записью Apple. Чат, история и настройки используют оформление Cupertino. На iOS 26 и новее у кнопок истории и нового чата в шапке есть нативный Liquid Glass.
+Workflow **iOS** собирает приложение на macOS и публикует `app-unsigned.ipa` в артефактах GitHub Actions. Распакуйте скачанный ZIP и откройте IPA в SideStore или AltStore для подписи и установки своей учётной записью Apple. В чате используется панель UIKit с системными кнопками и меню. На iOS 26 и новее она использует Liquid Glass. История, выбор модели и настройки используют компоненты Cupertino.

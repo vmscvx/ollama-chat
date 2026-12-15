@@ -13,14 +13,12 @@ class PlatformPage extends StatelessWidget {
     super.key,
     required this.title,
     required this.body,
-    this.leading,
     this.actions = const [],
     this.grouped = false,
   });
 
   final Widget title;
   final Widget body;
-  final Widget? leading;
   final List<Widget> actions;
   final bool grouped;
 
@@ -41,13 +39,58 @@ class PlatformPage extends StatelessWidget {
         backgroundColor: background,
         navigationBar: ios.CupertinoNavigationBar(
           backgroundColor: background,
-          leading: leading,
           middle: title,
           trailing: actions.isEmpty
               ? null
               : Row(mainAxisSize: MainAxisSize.min, children: actions),
         ),
         child: body,
+      ),
+    );
+  }
+}
+
+class IosListPage extends StatelessWidget {
+  const IosListPage({
+    super.key,
+    required this.title,
+    required this.slivers,
+    this.trailing,
+    this.grouped = true,
+  });
+
+  final String title;
+  final List<Widget> slivers;
+  final Widget? trailing;
+  final bool grouped;
+
+  @override
+  Widget build(BuildContext context) {
+    final background =
+        (grouped
+                ? ios.CupertinoColors.systemGroupedBackground
+                : ios.CupertinoColors.systemBackground)
+            .resolveFrom(context);
+    return Scaffold(
+      backgroundColor: background,
+      body: SafeArea(
+        top: false,
+        child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            ios.CupertinoSliverNavigationBar(
+              largeTitle: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              backgroundColor: background,
+              border: null,
+              trailing: trailing,
+            ),
+            ...slivers,
+          ],
+        ),
       ),
     );
   }

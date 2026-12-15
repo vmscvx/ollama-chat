@@ -110,6 +110,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
           PlatformDialogAction(
             primary: true,
+            destructive: true,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Удалить'),
           ),
@@ -136,167 +137,166 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       }
     }
 
+    final sections = [
+      ..._section('Подключения Ollama', [
+        for (final profile in state.profiles)
+          PlatformRow(
+            leading: Icon(
+              profile.mode == ConnectionMode.ssh
+                  ? (usesCupertino
+                        ? ios.CupertinoIcons.lock
+                        : Icons.vpn_key_outlined)
+                  : (usesCupertino
+                        ? ios.CupertinoIcons.desktopcomputer
+                        : Icons.dns_outlined),
+            ),
+            selected: state.profile?.id == profile.id,
+            title: Text(profile.name),
+            subtitle: Text(
+              profile.mode == ConnectionMode.ssh
+                  ? 'SSH · ${profile.username}@${profile.host}:${profile.port}'
+                  : profile.url,
+            ),
+            onTap: state.busy || state.profile?.id == profile.id
+                ? null
+                : () async {
+                    try {
+                      await state.activateProfile(profile);
+                    } on Object catch (error) {
+                      _report(error);
+                    }
+                  },
+            trailing: PlatformActionMenu(
+              enabled: !state.busy,
+              tooltip: 'Действия с подключением',
+              onSelected: (action) async {
+                try {
+                  if (action == 'edit') {
+                    await _editProfile(state, profile);
+                  } else {
+                    await _removeProfile(state, profile);
+                  }
+                } on Object catch (error) {
+                  _report(error);
+                }
+              },
+              options: const {'edit': 'Изменить', 'delete': 'Удалить'},
+            ),
+          ),
+        PlatformRow(
+          leading: Icon(usesCupertino ? ios.CupertinoIcons.plus : Icons.add),
+          title: const Text('Добавить подключение'),
+          onTap: state.busy ? null : () => _editProfile(state),
+        ),
+        if (state.profile != null)
+          PlatformRow(
+            leading: Icon(
+              usesCupertino ? ios.CupertinoIcons.arrow_clockwise : Icons.sync,
+            ),
+            title: const Text('Проверить подключение'),
+            subtitle: Text(
+              state.connectionError ??
+                  (state.loadingModels
+                      ? 'Подключение…'
+                      : 'Моделей: ${state.models.length}'),
+            ),
+            onTap: state.busy || state.loadingModels
+                ? null
+                : state.refreshModels,
+          ),
+      ]),
+      if (!usesCupertino) const Divider(),
+      ..._section('Чат', [
+        PlatformRow(
+          leading: Icon(
+            usesCupertino ? ios.CupertinoIcons.slider_horizontal_3 : Icons.tune,
+          ),
+          title: const Text('Параметры генерации'),
+          onTap: () => Navigator.of(context).push<void>(
+            platformRoute((_) => const GenerationPage(forChat: false)),
+          ),
+        ),
+        PlatformRow(
+          leading: Icon(
+            usesCupertino
+                ? ios.CupertinoIcons.bookmark
+                : Icons.bookmarks_outlined,
+          ),
+          title: const Text('Библиотека промптов'),
+          onTap: () => Navigator.of(
+            context,
+          ).push<void>(platformRoute((_) => const PresetsPage())),
+        ),
+        PlatformRow(
+          leading: Icon(
+            usesCupertino
+                ? ios.CupertinoIcons.paintbrush
+                : Icons.palette_outlined,
+          ),
+          title: const Text('Тема'),
+          onTap: usesCupertino
+              ? () async => changeTheme(await showIosChoices(context, themes))
+              : null,
+          trailing: usesCupertino
+              ? Text(
+                  themes[state.theme]!,
+                  style: TextStyle(
+                    color: ios.CupertinoColors.secondaryLabel.resolveFrom(
+                      context,
+                    ),
+                  ),
+                )
+              : DropdownButton<ThemeMode>(
+                  value: state.theme,
+                  onChanged: changeTheme,
+                  items: [
+                    for (final entry in themes.entries)
+                      DropdownMenuItem(
+                        value: entry.key,
+                        child: Text(entry.value),
+                      ),
+                  ],
+                ),
+        ),
+      ]),
+      if (!usesCupertino) const Divider(),
+      ..._section('Локальные данные', [
+        PlatformRow(
+          leading: Icon(
+            usesCupertino
+                ? ios.CupertinoIcons.square_arrow_up
+                : Icons.file_upload_outlined,
+          ),
+          title: const Text('Экспорт истории и пресетов'),
+          onTap: _backupBusy ? null : () => _export(state),
+        ),
+        PlatformRow(
+          leading: Icon(
+            usesCupertino
+                ? ios.CupertinoIcons.square_arrow_down
+                : Icons.file_download_outlined,
+          ),
+          title: const Text('Импорт из JSON'),
+          onTap: _backupBusy ? null : () => _import(state),
+        ),
+      ]),
+      if (_backupBusy)
+        usesCupertino
+            ? const PlatformSpinner(small: true)
+            : const LinearProgressIndicator(),
+    ];
+    if (usesCupertino) {
+      return IosListPage(
+        title: 'Настройки',
+        slivers: [SliverList.list(children: sections)],
+      );
+    }
     return PlatformPage(
       title: const Text('Настройки'),
-      grouped: true,
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          children: [
-            ..._section('Подключения Ollama', [
-              for (final profile in state.profiles)
-                PlatformRow(
-                  leading: Icon(
-                    profile.mode == ConnectionMode.ssh
-                        ? (usesCupertino
-                              ? ios.CupertinoIcons.lock
-                              : Icons.vpn_key_outlined)
-                        : (usesCupertino
-                              ? ios.CupertinoIcons.desktopcomputer
-                              : Icons.dns_outlined),
-                  ),
-                  selected: state.profile?.id == profile.id,
-                  title: Text(profile.name),
-                  subtitle: Text(
-                    profile.mode == ConnectionMode.ssh
-                        ? 'SSH · ${profile.username}@${profile.host}:${profile.port}'
-                        : profile.url,
-                  ),
-                  onTap: state.busy || state.profile?.id == profile.id
-                      ? null
-                      : () async {
-                          try {
-                            await state.activateProfile(profile);
-                          } on Object catch (error) {
-                            _report(error);
-                          }
-                        },
-                  trailing: PlatformActionMenu(
-                    enabled: !state.busy,
-                    tooltip: 'Действия с подключением',
-                    onSelected: (action) async {
-                      try {
-                        if (action == 'edit') {
-                          await _editProfile(state, profile);
-                        } else {
-                          await _removeProfile(state, profile);
-                        }
-                      } on Object catch (error) {
-                        _report(error);
-                      }
-                    },
-                    options: const {'edit': 'Изменить', 'delete': 'Удалить'},
-                  ),
-                ),
-              PlatformRow(
-                leading: Icon(
-                  usesCupertino ? ios.CupertinoIcons.plus : Icons.add,
-                ),
-                title: const Text('Добавить подключение'),
-                onTap: state.busy ? null : () => _editProfile(state),
-              ),
-              if (state.profile != null)
-                PlatformRow(
-                  leading: Icon(
-                    usesCupertino
-                        ? ios.CupertinoIcons.arrow_clockwise
-                        : Icons.sync,
-                  ),
-                  title: const Text('Проверить подключение'),
-                  subtitle: Text(
-                    state.connectionError ??
-                        (state.loadingModels
-                            ? 'Подключение…'
-                            : 'Моделей: ${state.models.length}'),
-                  ),
-                  onTap: state.busy || state.loadingModels
-                      ? null
-                      : state.refreshModels,
-                ),
-            ]),
-            if (!usesCupertino) const Divider(),
-            ..._section('Чат', [
-              PlatformRow(
-                leading: Icon(
-                  usesCupertino
-                      ? ios.CupertinoIcons.slider_horizontal_3
-                      : Icons.tune,
-                ),
-                title: const Text('Параметры генерации'),
-                onTap: () => Navigator.of(context).push<void>(
-                  platformRoute((_) => const GenerationPage(forChat: false)),
-                ),
-              ),
-              PlatformRow(
-                leading: Icon(
-                  usesCupertino
-                      ? ios.CupertinoIcons.bookmark
-                      : Icons.bookmarks_outlined,
-                ),
-                title: const Text('Библиотека промптов'),
-                onTap: () => Navigator.of(
-                  context,
-                ).push<void>(platformRoute((_) => const PresetsPage())),
-              ),
-              PlatformRow(
-                leading: Icon(
-                  usesCupertino
-                      ? ios.CupertinoIcons.paintbrush
-                      : Icons.palette_outlined,
-                ),
-                title: const Text('Тема'),
-                onTap: usesCupertino
-                    ? () async =>
-                          changeTheme(await showIosChoices(context, themes))
-                    : null,
-                trailing: usesCupertino
-                    ? Text(
-                        themes[state.theme]!,
-                        style: TextStyle(
-                          color: ios.CupertinoColors.secondaryLabel.resolveFrom(
-                            context,
-                          ),
-                        ),
-                      )
-                    : DropdownButton<ThemeMode>(
-                        value: state.theme,
-                        onChanged: changeTheme,
-                        items: [
-                          for (final entry in themes.entries)
-                            DropdownMenuItem(
-                              value: entry.key,
-                              child: Text(entry.value),
-                            ),
-                        ],
-                      ),
-              ),
-            ]),
-            if (!usesCupertino) const Divider(),
-            ..._section('Локальные данные', [
-              PlatformRow(
-                leading: Icon(
-                  usesCupertino
-                      ? ios.CupertinoIcons.square_arrow_up
-                      : Icons.file_upload_outlined,
-                ),
-                title: const Text('Экспорт истории и пресетов'),
-                onTap: _backupBusy ? null : () => _export(state),
-              ),
-              PlatformRow(
-                leading: Icon(
-                  usesCupertino
-                      ? ios.CupertinoIcons.square_arrow_down
-                      : Icons.file_download_outlined,
-                ),
-                title: const Text('Импорт из JSON'),
-                onTap: _backupBusy ? null : () => _import(state),
-              ),
-            ]),
-            if (_backupBusy)
-              usesCupertino
-                  ? const PlatformSpinner(small: true)
-                  : const LinearProgressIndicator(),
-          ],
+          children: sections,
         ),
       ),
     );

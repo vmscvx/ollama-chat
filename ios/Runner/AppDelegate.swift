@@ -15,7 +15,10 @@ import UIKit
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OllamaChatIOS") else {
       return
     }
-    registrar.register(IosControlFactory(messenger: registrar.messenger()), withId: "ollama_chat/ios_control")
+    registrar.register(
+      IosChatNavigationBarFactory(messenger: registrar.messenger()),
+      withId: "ollama_chat/ios_chat_navigation"
+    )
 
     let storageChannel = FlutterMethodChannel(name: "ollama_chat/storage", binaryMessenger: registrar.messenger())
     storageChannel.setMethodCallHandler { call, result in

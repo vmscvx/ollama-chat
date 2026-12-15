@@ -50,21 +50,22 @@ void main() {
 
       await tester.tap(find.text('llava:latest'));
       await tester.pumpAndSettle();
-      expect(find.byType(ios.CupertinoSearchTextField), findsOneWidget);
-      await tester.binding.handlePopRoute();
+      expect(find.text('Модели Ollama'), findsOneWidget);
+      final modelSearch = find.byType(ios.CupertinoSearchTextField);
+      await tester.enterText(modelSearch, 'qwen');
+      await tester.pumpAndSettle();
+      expect(find.text('qwen:latest'), findsOneWidget);
+      expect(find.text('llava:latest').hitTestable(), findsNothing);
+      await tester.tap(_button('Закрыть выбор модели'));
       await tester.pumpAndSettle();
 
-      await tester.tap(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is PlatformIconButton && widget.tooltip == 'История чатов',
-        ),
-      );
+      await tester.tap(_button('История чатов'));
       await tester.pumpAndSettle();
+      expect(find.byType(ios.CupertinoSliverNavigationBar), findsOneWidget);
       expect(find.byType(ios.CupertinoSearchTextField), findsOneWidget);
       expect(find.byType(Drawer), findsNothing);
 
-      await tester.tap(find.text('Настройки'));
+      await tester.tap(_button('Настройки'));
       await tester.pumpAndSettle();
       expect(find.byType(ios.CupertinoListSection), findsNWidgets(3));
       expect(find.byType(DropdownButton<ThemeMode>), findsNothing);
@@ -85,7 +86,46 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
+
+  testWidgets('iPhone composer stays above the keyboard with larger text', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(() {
+      tester.binding.setSurfaceSize(null);
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewInsets();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [chatProvider.overrideWith((ref) => _TestChatController())],
+        child: const OllamaChatApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final composer = find.byType(ios.CupertinoTextField);
+    await tester.enterText(composer, 'Первая строка\nВторая строка');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 265);
+    await tester.pumpAndSettle();
+
+    final send = find.ancestor(
+      of: find.bySemanticsLabel('Отправить'),
+      matching: find.byType(ios.CupertinoButton),
+    );
+    expect(send.hitTestable(), findsOneWidget);
+    expect(tester.getSize(send).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(send).height, greaterThanOrEqualTo(44));
+    expect(tester.getBottomLeft(send).dy, lessThanOrEqualTo(303));
+    expect(tester.takeException(), isNull);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 }
+
+Finder _button(String label) => find.byWidgetPredicate(
+  (widget) => widget is PlatformIconButton && widget.tooltip == label,
+);
 
 class _TestChatController extends ChatController {
   final _database = _TestDatabase();
