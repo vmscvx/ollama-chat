@@ -7,7 +7,6 @@ final _number = RegExp(
   r'(?<![\p{L}\d_])[-+−]?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?(?![\p{L}\d_])',
   unicode: true,
 );
-final _scale = RegExp(r'(?<=\d)\s*/\s*(?:100|10)\b');
 final _groupSeparator = RegExp(r'[ \u00a0\u202f]');
 
 /// Checks that citations resolve to retrieved text, and that numbers in each
@@ -15,7 +14,7 @@ final _groupSeparator = RegExp(r'[ \u00a0\u202f]');
 String? verifyWebAnswer(
   String answer,
   Iterable<AgentSource> evidence, {
-  bool allowSeparateCalculations = false,
+  Iterable<String> calculations = const [],
 }) {
   final sources = [
     for (final item in evidence)
@@ -32,6 +31,7 @@ String? verifyWebAnswer(
     extensionSet: markdown.ExtensionSet.gitHubFlavored,
   );
   var cited = false;
+  final calculatedNumbers = _numbers(calculations.join('\n'));
   for (final block in _blocks(document.parse(withCitationLinks))) {
     final references = <AgentSource>{};
     for (final href in _links(block)) {
@@ -46,14 +46,15 @@ String? verifyWebAnswer(
       references.addAll(matching);
     }
     if (references.isNotEmpty) cited = true;
-    if (references.isEmpty && allowSeparateCalculations) continue;
-    final numbers = _numbers(block.textContent.replaceAll(_scale, ''));
-    final supported = {
-      for (final reference in references)
-        ..._numbers(
-          '${reference.title}\n${reference.publishedAt ?? ''}\n${reference.excerpt}',
-        ),
-    };
+    final numbers = _numbers(block.textContent);
+    final supported = references.isEmpty
+        ? calculatedNumbers
+        : {
+            for (final reference in references)
+              ..._numbers(
+                '${reference.title}\n${reference.publishedAt ?? ''}\n${reference.excerpt}',
+              ),
+          };
     if (!supported.containsAll(numbers)) return null;
   }
   if (!cited) return null;

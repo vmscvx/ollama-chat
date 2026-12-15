@@ -9,6 +9,7 @@ import 'package:ollama_chat/core/agent_models.dart';
 import 'package:ollama_chat/core/models.dart';
 import 'package:ollama_chat/features/agent/agent_service.dart';
 import 'package:ollama_chat/features/agent/agent_web.dart';
+import 'package:ollama_chat/features/agent/web_evidence.dart';
 import 'package:ollama_chat/features/llm_providers/ollama_service.dart';
 
 void main() {
@@ -17,6 +18,45 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() {
     messenger.setMockMethodCallHandler(AgentService.channel, null);
+  });
+
+  test('a number must keep its sign and scale when citing evidence', () {
+    final evidence = [
+      AgentSource(
+        'Test report',
+        Uri.https('example.com', '/report'),
+        id: 'S1',
+        excerpt: 'PS5 score 91 out of 100. Temperature change −5 °C.',
+      ),
+    ];
+    expect(
+      verifyWebAnswer(
+        'Оценка 91/100. [S1]\n\nТемпература снизилась на −5 °C. [S1]',
+        evidence,
+      ),
+      isNotNull,
+    );
+    expect(verifyWebAnswer('Оценка 91/10. [S1]', evidence), isNull);
+    expect(
+      verifyWebAnswer('Температура выросла на 5 °C. [S1]', evidence),
+      isNull,
+    );
+    expect(
+      verifyWebAnswer(
+        'Оценка 91/100. [S1]\n\nРасчёт дал 42.',
+        evidence,
+        calculations: ['42'],
+      ),
+      isNotNull,
+    );
+    expect(
+      verifyWebAnswer(
+        'Оценка 91/100. [S1]\n\nРасчёт дал 43.',
+        evidence,
+        calculations: ['42'],
+      ),
+      isNull,
+    );
   });
 
   test(
